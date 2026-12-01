@@ -66,7 +66,8 @@ One branch, worktree and PR per experiment, in this order:
 3. **Archive** with `investor portfolio archive`: each run whose `run.json` reports
    a terminal status is copied, byte for byte, into the prepared worktree, with
    `experiment.json`, `checksums.sha256` and `archive.json`.
-4. **Publish:** commit, push and open the Portfolio PR. Rusty merges.
+4. **Publish:** commit, push and open the Portfolio PR. Merge it as any PR is
+   merged: after review, with Rusty's approval (see AGENTS.md).
 
 `<experiment>` is the report's `id`. `investor` does step 3; prepare and publish
 are automated in a later PR. Until then:
