@@ -246,6 +246,11 @@ func TestAggregate_RulesAreExact(t *testing.T) {
 	if a != want {
 		t.Errorf("aggregate\n%+v\nwant\n%+v", a, want)
 	}
+	// A window that does not report its drawdown leaves the worst unknown.
+	ws[0].OOSMaxDrawdownPct = ""
+	if a, err := aggregate(ws); err != nil || a.WorstWindowDrawdownPct != "" {
+		t.Errorf("worst drawdown %q with one window unmeasured (%v)", a.WorstWindowDrawdownPct, err)
+	}
 	if _, err := aggregate([]WindowResult{{ID: "x", Status: StatusComplete}}); err == nil {
 		t.Error("a window with no OOS summary was aggregated")
 	}
@@ -264,6 +269,11 @@ func TestRollingSpec_Validate(t *testing.T) {
 			s.Windows[1] = RollingWindow{Train: Window{day(2010, 7, 1), day(2015, 7, 1)}, Test: Window{day(2015, 7, 1), day(2016, 7, 1)}}
 		},
 		"tests out of order": func(s *RollingSpec) { s.Windows[0], s.Windows[1] = s.Windows[1], s.Windows[0] },
+		"two tests start the same day": func(s *RollingSpec) {
+			h := func(n int) time.Time { return day(2015, 1, 1).Add(time.Duration(n) * time.Hour) }
+			s.Windows[0] = RollingWindow{Train: Window{day(2010, 1, 1), h(0)}, Test: Window{h(0), h(1)}}
+			s.Windows[1] = RollingWindow{Train: Window{day(2010, 1, 1), h(1)}, Test: Window{h(1), h(2)}}
+		},
 		"reaches the holdout": func(s *RollingSpec) {
 			s.Windows[1] = RollingWindow{Train: Window{day(2018, 1, 1), day(2023, 1, 1)}, Test: Window{day(2023, 1, 1), day(2024, 1, 1)}}
 		},
@@ -325,5 +335,28 @@ func TestRunRolling_WritesEveryWindowAndTheConsolidatedReport(t *testing.T) {
 	}
 	if _, _, err := RunRolling(context.Background(), sp, nil, dir); err == nil || !strings.Contains(err.Error(), "exists") {
 		t.Errorf("a second run overwrote the reports: %v", err)
+	}
+}
+
+// A window report left by an earlier attempt stops the run before any backtest,
+// so no consolidated report can disagree with it.
+func TestRunRolling_RefusesToStartOverAnExistingWindowReport(t *testing.T) {
+	dir := t.TempDir()
+	sp := testRolling()
+	sp.Base.Strategy.Executable = filepath.Join(dir, "missing-emax")
+	old := filepath.Join(dir, "roll-oos20160101.json")
+	if err := os.WriteFile(old, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, path, err := RunRolling(context.Background(), sp, nil, dir)
+
+	if err == nil || !strings.Contains(err.Error(), "nothing was run") || path != "" {
+		t.Fatalf("path %q, err %v", path, err)
+	}
+	for _, f := range []string{"roll.json", "roll-oos20150101.json"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+			t.Errorf("%s was written", f)
+		}
 	}
 }

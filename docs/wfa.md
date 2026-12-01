@@ -114,7 +114,8 @@ out-of-sample result exists. No window is added by rule.
 
 **Validation.** Each window is validated as a single spec: windows in order, and
 clear of `holdout_start`. In addition, each test window starts exactly where its
-training ends, and the test windows are in time order and do not overlap.
+training ends, the test windows are in time order and do not overlap, and no two
+test windows start on the same day (their window IDs would collide).
 
 **Execution.** The windows run in time order, each as an independent experiment:
 - its own preflight and training grid;
@@ -130,7 +131,9 @@ so far keep their reports.
 `<id>-oos<YYYYMMDD>` (the test window's start) and `rolling` set to `<id>`.
 `<out>/<id>.json` is the consolidated report. It has the spec, each window's
 status, selection and OOS figures as Trader reported them, and the aggregate. No
-report is overwritten.
+report is overwritten: the command refuses to start if any of the reports already
+exists in `<out>`, and writes the consolidated report only after every window's
+report is saved, so the two never disagree.
 
 **Aggregate.** It covers the windows with an OOS run. Trader values each window's
 account, and each run starts from Trader's initial balance; Investor only combines
@@ -142,7 +145,8 @@ those values, by these rules:
   capital. A no-selection window counts as cash (r = 0). This is hypothetical:
   Trader did not run it.
 - **Worst window drawdown:** the largest of the windows' own maximum percentage
-  drawdowns, not the drawdown of a combined curve. No equity curves are spliced.
+  drawdowns, not the drawdown of a combined curve. It is left empty unless every
+  window with an OOS run reports its drawdown. No equity curves are spliced.
 - **Distinct selections:** how many different configurations were chosen, as a
   measure of parameter stability.
 

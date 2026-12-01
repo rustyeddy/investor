@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math/big"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -75,10 +77,15 @@ func (s RollingSpec) Validate() error {
 			bad("window %d: test starts %s, before window %d's test ends (%s)", i+1, dateOnly(w.Test.From), i, dateOnly(s.Windows[i-1].Test.To))
 		}
 	}
+	ids := map[string]int{}
 	for i, sp := range s.Specs() {
 		if err := sp.Validate(); err != nil {
 			bad("window %d: %w", i+1, err)
 		}
+		if j, dup := ids[sp.ID]; dup {
+			bad("window %d: id %s is window %d's too: test windows must start on different days", i+1, sp.ID, j)
+		}
+		ids[sp.ID] = i + 1
 	}
 	return errors.Join(errs...)
 }
@@ -140,7 +147,8 @@ type Aggregate struct {
 	// Hypothetical: Trader did not run it.
 	CompoundedReturn string `json:"compounded_return"`
 	// WorstWindowDrawdownPct is the largest of the windows' own maximum
-	// percentage drawdowns, not a drawdown of any combined curve.
+	// percentage drawdowns, not a drawdown of any combined curve. It is empty
+	// unless every window with an OOS run reports its drawdown.
 	WorstWindowDrawdownPct string `json:"worst_window_max_percent_drawdown"`
 	DistinctSelections     int    `json:"distinct_selections"`
 }
@@ -239,6 +247,7 @@ func aggregate(ws []WindowResult) (Aggregate, error) {
 	a := Aggregate{}
 	pnl, sumR, growth := new(big.Rat), new(big.Rat), big.NewRat(1, 1)
 	var worst *big.Rat
+	allDrawdowns := true
 	currency := ""
 	seen := map[Params]bool{}
 	for _, w := range ws {
@@ -267,7 +276,9 @@ func aggregate(ws []WindowResult) (Aggregate, error) {
 		pnl.Add(pnl, diff)
 		sumR.Add(sumR, r)
 		growth.Mul(growth, new(big.Rat).Add(big.NewRat(1, 1), r))
-		if w.OOSMaxDrawdownPct != "" {
+		if w.OOSMaxDrawdownPct == "" {
+			allDrawdowns = false
+		} else {
 			d, err := decimal(w.OOSMaxDrawdownPct)
 			if err != nil {
 				return a, fmt.Errorf("window %s: drawdown %q", w.ID, w.OOSMaxDrawdownPct)
@@ -287,7 +298,7 @@ func aggregate(ws []WindowResult) (Aggregate, error) {
 		a.CapitalResetMeanReturn = new(big.Rat).Quo(sumR, big.NewRat(int64(a.Windows), 1)).FloatString(8)
 	}
 	a.CompoundedReturn = new(big.Rat).Sub(growth, big.NewRat(1, 1)).FloatString(8)
-	if worst != nil {
+	if worst != nil && allDrawdowns {
 		a.WorstWindowDrawdownPct = worst.FloatString(8)
 	}
 	return a, nil
@@ -316,9 +327,26 @@ func (r RollingReport) Summary() string {
 
 // RunRolling is the whole command: execute the rolling experiment with the
 // process runner and write every window's report and the consolidated report to
-// outDir, whatever the outcome. No report is overwritten. It returns the
+// outDir, whatever the outcome. No report is overwritten: it refuses to start if
+// any of them already exists, and writes the consolidated report only after
+// every window's report is saved, so the two never disagree. It returns the
 // consolidated report's path.
 func RunRolling(ctx context.Context, spec RollingSpec, src market.Source, outDir string) (RollingReport, string, error) {
+	if err := spec.Validate(); err != nil {
+		return RollingReport{}, "", fmt.Errorf("rolling spec: %w", err)
+	}
+	ids := []string{spec.ID}
+	for _, sp := range spec.Specs() {
+		ids = append(ids, sp.ID)
+	}
+	for _, id := range ids {
+		path := filepath.Join(outDir, id+".json")
+		if _, err := os.Lstat(path); err == nil {
+			return RollingReport{}, "", fmt.Errorf("report %s already exists: nothing was run", path)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return RollingReport{}, "", fmt.Errorf("report %s: %w", path, err)
+		}
+	}
 	r := Rolling{
 		Spec: spec, Source: src,
 		Runner: &Process{Strategy: spec.Base.Strategy, Instr: spec.Base.Instrument, Interval: spec.Base.Interval, Timeout: time.Duration(spec.Base.RunTimeout)},
@@ -339,8 +367,11 @@ func RunRolling(ctx context.Context, spec RollingSpec, src market.Source, outDir
 			errs = append(errs, err)
 		}
 	}
+	if len(errs) > 0 { // A consolidated report must match the saved window reports.
+		return rep, "", errors.Join(append(errs, runErr, errors.New("consolidated report not written: a window report was not saved"))...)
+	}
 	path, err := writeRolling(outDir, rep)
-	return rep, path, errors.Join(append(errs, runErr, err)...)
+	return rep, path, errors.Join(runErr, err)
 }
 
 func writeRolling(dir string, r RollingReport) (string, error) { return writeNew(dir, r.ID, r) }
