@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/rustyeddy/investor/internal/wfa"
 )
 
 // BranchPrefix starts the name of an experiment's Portfolio branch.
@@ -13,6 +15,16 @@ const BranchPrefix = "research/"
 
 // Branch is the one branch experiment id is archived on.
 func Branch(id string) string { return BranchPrefix + id }
+
+// BranchID is the experiment whose branch a report is archived on: the rolling
+// experiment a window belongs to, so all its windows share one branch, or else
+// the report's own ID.
+func BranchID(r wfa.Report) string {
+	if r.Rolling != "" {
+		return r.Rolling
+	}
+	return r.ID
+}
 
 // checkWorktree refuses to write anywhere but the experiment's own worktree: dir
 // must be the top of a linked worktree of the repository checked out at main,

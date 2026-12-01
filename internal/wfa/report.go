@@ -15,15 +15,18 @@ import (
 
 // Write saves the report as <dir>/<id>.json. It refuses to replace an existing
 // report: research records are kept, and a rerun needs a new experiment ID.
-func Write(dir string, r Report) (string, error) {
-	data, err := json.MarshalIndent(r, "", "  ")
+func Write(dir string, r Report) (string, error) { return writeNew(dir, r.ID, r) }
+
+// writeNew saves v as indented JSON in <dir>/<id>.json, never replacing a file.
+func writeNew(dir, id string, v any) (string, error) {
+	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return "", err
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, r.ID+".json")
+	path := filepath.Join(dir, id+".json")
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return "", fmt.Errorf("report %s: %w", path, err)
