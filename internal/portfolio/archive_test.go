@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rustyeddy/investor/internal/wfa"
 )
 
 const (
@@ -548,5 +550,43 @@ func TestArchiveStopsAtAPackageLeftAside(t *testing.T) {
 	}
 	if data, rerr := os.ReadFile(left); rerr != nil || string(data) != "only copy" {
 		t.Fatalf("left aside = %q, %v", data, rerr)
+	}
+}
+
+// A window of a rolling experiment is archived on the rolling experiment's one
+// branch, not its own (#46), and nowhere else.
+func TestArchiveTakesARollingWindowOnItsRollingBranch(t *testing.T) {
+	const rolling = "wfa09-emax-eurusd-h1-roll"
+	w := newWorkspace(t, nil)
+	var report map[string]any
+	if err := json.Unmarshal(w.report, &report); err != nil {
+		t.Fatal(err)
+	}
+	report["rolling"] = rolling
+	data, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.report = data
+
+	if _, _, err := Archive(w.request()); err == nil || !strings.Contains(err.Error(), "archived only on") {
+		t.Fatalf("archived on the window's own branch: %v", err)
+	}
+	git(t, w.tree, "switch", "-qc", Branch(rolling))
+	e, _, err := Archive(w.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Evidence != Complete || e.ID != newID {
+		t.Fatalf("experiment = %+v", e)
+	}
+}
+
+func TestBranchID(t *testing.T) {
+	if got := BranchID(wfa.Report{ID: "a"}); got != "a" {
+		t.Errorf("single experiment: %q", got)
+	}
+	if got := BranchID(wfa.Report{ID: "a-oos20150101", Rolling: "a"}); got != "a" {
+		t.Errorf("rolling window: %q", got)
 	}
 }

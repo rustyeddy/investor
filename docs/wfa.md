@@ -1,4 +1,4 @@
-# Walk-forward experiment (WFA-01)
+# Walk-forward experiments (WFA-01 to WFA-03)
 
 `investor wfa run` runs one walk-forward experiment ([#42](https://github.com/rustyeddy/investor/issues/42)):
 every grid configuration is backtested on the training window, one is chosen from
@@ -102,6 +102,55 @@ the binary named, assumed to be the server that ran the backtests.
 `trader_repo` and `strategies_repo` name the checkouts; the report records their
 HEAD commits, with `+dirty` for uncommitted changes. This is the checkout, not
 the binary, so build the binaries from those checkouts first.
+
+## Rolling walk-forward (WFA-03)
+
+`investor wfa rolling --spec examples/wfa03-emax-eurusd-rolling.json --out <dir>` runs
+one experiment per window of a fixed schedule
+([#46](https://github.com/rustyeddy/investor/issues/46)). The spec has an `id`, a
+`base` experiment (every field of a single spec except `id`, `train` and `test`) and
+the `windows`, each a `train` and `test` pair, written out in full before any
+out-of-sample result exists. No window is added by rule.
+
+**Validation.** Each window is validated as a single spec: windows in order, and
+clear of `holdout_start`. In addition, each test window starts exactly where its
+training ends, and the test windows are in time order and do not overlap.
+
+**Execution.** The windows run in time order, each as an independent experiment:
+- its own preflight and training grid;
+- a choice from its own training window alone, with the same rule and tie-breaks;
+- one OOS run on the window that follows.
+
+No OOS result informs another window's choice. A window where nothing is eligible
+is recorded as `no_eligible_selection`, its OOS window is not used, and the next
+window runs. Any other failure stops the experiment as `incomplete`; the windows
+so far keep their reports.
+
+**Reports.** Each window's report is an ordinary report, with ID
+`<id>-oos<YYYYMMDD>` (the test window's start) and `rolling` set to `<id>`.
+`<out>/<id>.json` is the consolidated report. It has the spec, each window's
+status, selection and OOS figures as Trader reported them, and the aggregate. No
+report is overwritten.
+
+**Aggregate.** It covers the windows with an OOS run. Trader values each window's
+account, and each run starts from Trader's initial balance; Investor only combines
+those values, by these rules:
+- **Capital reset:** the total P&L is the sum of (equity - initial balance) over the
+  windows, and the mean return is the plain average of the window returns.
+- **Compounded:** prod(1 + r) - 1 in time order. It is the return if each window's
+  ending equity had been the next window's capital, assuming returns scale with
+  capital. A no-selection window counts as cash (r = 0). This is hypothetical:
+  Trader did not run it.
+- **Worst window drawdown:** the largest of the windows' own maximum percentage
+  drawdowns, not the drawdown of a combined curve. No equity curves are spliced.
+- **Distinct selections:** how many different configurations were chosen, as a
+  measure of parameter stability.
+
+**Portfolio.** All windows of one rolling experiment share one branch,
+`research/<id>`. Each window's report archives as its own package with
+`investor portfolio archive ... --path backtests/<strategy>/<INSTRUMENT>/<Interval>/<experiment>/<run>/oos<YYYY>`.
+The consolidated report and `report.md` go in the run directory above the window
+packages. Reconcile each window's runs as for a single experiment.
 
 ## Where official results go
 

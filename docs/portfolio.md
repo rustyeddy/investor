@@ -69,7 +69,7 @@ One branch, worktree and PR per experiment, in this order:
 4. **Publish:** commit, push and open the Portfolio PR. Merge it as any PR is
    merged: after review, with Rusty's approval (see AGENTS.md).
 
-`<experiment>` is the report's `id`. `investor` does step 3; prepare and publish
+`<experiment>` is the report's `id`, or for a window of a rolling experiment (WFA-03) its `rolling` id: all its windows share that one branch, worktree and PR, one package per window (see [wfa.md](wfa.md)). `investor` does step 3; prepare and publish
 are automated in a later PR. Until then:
 
 ```sh

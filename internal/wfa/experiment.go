@@ -40,7 +40,10 @@ type DataCheck struct {
 
 // Report is the durable record of one experiment.
 type Report struct {
-	ID          string            `json:"id"`
+	ID string `json:"id"`
+	// Rolling is the ID of the rolling experiment this window belongs to, empty
+	// for a single experiment. Its windows share one Portfolio branch.
+	Rolling     string            `json:"rolling,omitempty"`
 	Status      string            `json:"status"`
 	CreatedAt   time.Time         `json:"created_at"`
 	Spec        Spec              `json:"spec"`

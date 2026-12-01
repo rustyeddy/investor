@@ -133,7 +133,7 @@ func Archive(req ArchiveRequest) (Experiment, ArchiveRecord, error) {
 	if err != nil {
 		return fail(err)
 	}
-	if err := checkWorktree(req.Portfolio, req.Worktree, report.ID); err != nil {
+	if err := checkWorktree(req.Portfolio, req.Worktree, BranchID(report)); err != nil {
 		return fail(err)
 	}
 	dest, err := Open(req.Worktree)
