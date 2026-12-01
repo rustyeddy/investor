@@ -227,6 +227,39 @@ func TestRolling_AFailedWindowStopsTheRest(t *testing.T) {
 	}
 }
 
+// One failed training run stops its window before any choice: the failed
+// candidate cannot drop out of the grid and hand the OOS run to another.
+func TestRolling_AFailedTrainingRunStopsTheWindowBeforeAnyChoice(t *testing.T) {
+	eq := fullGrid(pB, pB)
+	delete(eq, key(PhaseTrain, day(2010, 1, 1), pA)) // the first candidate fails
+	eq[key(PhaseTest, day(2015, 1, 1), pB)] = "10000"
+	f := &windowRunner{equity: eq}
+
+	rep, reports, err := rolling(f).Execute(context.Background())
+
+	if err == nil || rep.Status != RollingIncomplete || rep.Aggregate != nil {
+		t.Fatalf("err %v, status %s, aggregate %v", err, rep.Status, rep.Aggregate)
+	}
+	if len(reports) != 1 {
+		t.Fatalf("%d reports", len(reports))
+	}
+	w := reports[0]
+	if w.Status != StatusTrainFailed || w.Selected != nil || w.OOS != nil {
+		t.Errorf("window 1: status %s, selected %v, oos %v", w.Status, w.Selected, w.OOS)
+	}
+	// The failed candidate's details are kept.
+	if len(w.Training) != 1 || w.Training[0].Params != pA || w.Training[0].Err == "" ||
+		len(w.Scores) != 1 || !strings.Contains(w.Scores[0].Reason, "strategy exited") ||
+		!strings.Contains(w.Rationale, "short=2 long=4 stop=0.01") {
+		t.Errorf("failed candidate: training %+v, scores %+v, rationale %q", w.Training, w.Scores, w.Rationale)
+	}
+	for _, c := range f.calls {
+		if c.Phase == PhaseTest || c.Window.From.Year() != 2010 {
+			t.Errorf("ran after the failure: %+v", c)
+		}
+	}
+}
+
 func TestAggregate_RulesAreExact(t *testing.T) {
 	m := func(s string) *Money { return &Money{s, "USD"} }
 	ws := []WindowResult{
@@ -312,10 +345,25 @@ func TestRollingSpec_TheWFA03ExampleIsTheIssueSchedule(t *testing.T) {
 	}
 }
 
+// fakeEMAX writes a strategy executable that completes every run with the given
+// number of trades.
+func fakeEMAX(t *testing.T, trades int) string {
+	t.Helper()
+	exe := filepath.Join(t.TempDir(), "emax")
+	script := fmt.Sprintf(`#!/bin/sh
+echo 'run r-1: completed'
+echo '{"trades":%d,"initial_balance":{"amount":"10000","currency":"USD"},"equity":{"amount":"10000","currency":"USD"}}'
+`, trades)
+	if err := os.WriteFile(exe, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return exe
+}
+
 func TestRunRolling_WritesEveryWindowAndTheConsolidatedReport(t *testing.T) {
 	dir := t.TempDir()
 	sp := testRolling()
-	sp.Base.Strategy.Executable = filepath.Join(dir, "missing-emax") // every run fails: nothing is eligible
+	sp.Base.Strategy.Executable = fakeEMAX(t, 1) // every grid completes, below min_trades: nothing is eligible
 
 	rep, path, err := RunRolling(context.Background(), sp, nil, dir)
 
@@ -335,6 +383,29 @@ func TestRunRolling_WritesEveryWindowAndTheConsolidatedReport(t *testing.T) {
 	}
 	if _, _, err := RunRolling(context.Background(), sp, nil, dir); err == nil || !strings.Contains(err.Error(), "exists") {
 		t.Errorf("a second run overwrote the reports: %v", err)
+	}
+}
+
+// A strategy that cannot run is a failure, not a window with nothing eligible:
+// the first window stops incomplete and the next is not run.
+func TestRunRolling_AMissingExecutableStopsTheFirstWindow(t *testing.T) {
+	dir := t.TempDir()
+	sp := testRolling()
+	sp.Base.Strategy.Executable = filepath.Join(dir, "missing-emax")
+
+	rep, path, err := RunRolling(context.Background(), sp, nil, dir)
+
+	if err == nil || rep.Status != RollingIncomplete || rep.Aggregate != nil {
+		t.Fatalf("err %v, status %s, aggregate %v", err, rep.Status, rep.Aggregate)
+	}
+	if len(rep.Windows) != 1 || rep.Windows[0].Status != StatusTrainFailed {
+		t.Fatalf("windows %+v", rep.Windows)
+	}
+	if path != filepath.Join(dir, "roll.json") {
+		t.Errorf("consolidated report at %q", path)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "roll-oos20160101.json")); err == nil {
+		t.Error("window 2 was run")
 	}
 }
 

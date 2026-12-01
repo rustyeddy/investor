@@ -29,7 +29,9 @@ process failed or timed out, the status is not `completed`, the summary is missi
 or unreadable, the initial balance is not positive, or it has fewer than
 `min_trades` trades. The highest score wins; ties go to the smaller long window,
 then the smaller short window, then the smaller stop. If nothing is eligible the
-report says `no_eligible_selection` and the out-of-sample window is not used.
+report says `no_eligible_selection` and the out-of-sample window is not used. A
+rolling experiment's windows are stricter: a failed training run stops the window
+(see [Rolling walk-forward](#rolling-walk-forward-wfa-03)).
 
 ## Data preflight
 
@@ -122,10 +124,15 @@ test windows start on the same day (their window IDs would collide).
 - a choice from its own training window alone, with the same rule and tie-breaks;
 - one OOS run on the window that follows.
 
-No OOS result informs another window's choice. A window where nothing is eligible
-is recorded as `no_eligible_selection`, its OOS window is not used, and the next
-window runs. Any other failure stops the experiment as `incomplete`; the windows
-so far keep their reports.
+No OOS result informs another window's choice. A training run that fails (the
+process failed or timed out, or Trader did not complete it with a summary) stops
+its window as `training_failed` before any choice, so a failed candidate cannot
+drop out of the grid and change the winner. The window report keeps the failed
+run and its reason. `no_eligible_selection` is only for a grid whose runs all
+completed and none met the eligibility rules: it is recorded, the window's OOS
+period is not used, and the next window runs. Any other failure, a failed training
+run included, stops the experiment as `incomplete`; the windows so far keep their
+reports.
 
 **Reports.** Each window's report is an ordinary report, with ID
 `<id>-oos<YYYYMMDD>` (the test window's start) and `rolling` set to `<id>`.

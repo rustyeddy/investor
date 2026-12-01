@@ -19,6 +19,7 @@ const (
 	StatusMismatch    = "settings_mismatch"     // Trader ran with a different starting balance than the spec expects.
 	StatusPreflight   = "preflight_failed"      // The data was not good enough; nothing was run.
 	StatusTestFailed  = "oos_failed"            // A configuration was chosen but its OOS run failed.
+	StatusTrainFailed = "training_failed"       // A training run failed; nothing was chosen (StrictTraining only).
 	StatusInterrupted = "interrupted"
 )
 
@@ -70,6 +71,10 @@ type Experiment struct {
 	// TraderVersion reports the version of a trader executable. It defaults to
 	// the package's TraderVersion.
 	TraderVersion func(ctx context.Context, exe string) string
+	// StrictTraining stops the experiment at the first training run that fails,
+	// before any choice: a failed candidate must not drop out of the grid and
+	// change the winner. Without it, a failed run is scored ineligible.
+	StrictTraining bool
 }
 
 // Execute runs the experiment: preflight, the training grid, the choice, and
@@ -130,6 +135,12 @@ func (e Experiment) Execute(ctx context.Context) (Report, error) {
 		run := e.Runner.Run(ctx, RunSpec{Phase: PhaseTrain, Params: p, Window: sp.Train})
 		rep.Training = append(rep.Training, run)
 		rep.Scores = append(rep.Scores, Score(run, sp.Selection))
+		if e.StrictTraining && !run.OK() {
+			rep.Status = StatusTrainFailed
+			rep.Rationale = fmt.Sprintf("training run short=%d long=%d stop=%s failed (%s); no configuration was chosen and the OOS window was not used.",
+				p.Short, p.Long, p.Stop, runReason(run))
+			return rep, fmt.Errorf("training run failed: %s", runReason(run))
+		}
 	}
 
 	if bad := rep.checkBalance(rep.Training, sp.ExpectedInitialBalance, sp.ExpectedCurrency); bad != "" {
@@ -160,7 +171,7 @@ func (e Experiment) Execute(ctx context.Context) (Report, error) {
 	}
 	if !oos.OK() {
 		rep.Status = StatusTestFailed
-		return rep, fmt.Errorf("out-of-sample run failed: %s", oosReason(oos))
+		return rep, fmt.Errorf("out-of-sample run failed: %s", runReason(oos))
 	}
 	rep.Status = StatusComplete
 	return rep, nil
@@ -192,7 +203,7 @@ func countEligible(s []Scored) (n int) {
 	return n
 }
 
-func oosReason(r Run) string {
+func runReason(r Run) string {
 	switch {
 	case r.Err != "":
 		return r.Err

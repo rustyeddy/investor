@@ -179,8 +179,9 @@ type Rolling struct {
 
 // Execute runs the windows in time order, each as an independent Experiment:
 // its own preflight, training grid, choice from its own training window, and one
-// OOS run. A window with nothing eligible is recorded and the next window runs.
-// Any other failure stops the experiment: the windows so far are returned and
+// OOS run. A window whose grid completed with nothing eligible is recorded and
+// the next window runs. A failed training run stops its window before any
+// choice (StrictTraining). Any failure stops the experiment: the windows so far are returned and
 // the rest are not run. It returns the consolidated report and every window's
 // report, which carries the rolling ID.
 func (r Rolling) Execute(ctx context.Context) (RollingReport, []Report, error) {
@@ -197,7 +198,7 @@ func (r Rolling) Execute(ctx context.Context) (RollingReport, []Report, error) {
 	}
 	var reports []Report
 	for _, sp := range r.Spec.Specs() {
-		e := Experiment{Spec: sp, Runner: r.Runner, Source: r.Source, Now: r.Now, Identify: r.Identify, TraderVersion: r.TraderVersion}
+		e := Experiment{Spec: sp, Runner: r.Runner, Source: r.Source, Now: r.Now, Identify: r.Identify, TraderVersion: r.TraderVersion, StrictTraining: true}
 		wr, err := e.Execute(ctx)
 		wr.Rolling = r.Spec.ID
 		reports = append(reports, wr)
