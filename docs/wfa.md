@@ -147,10 +147,14 @@ those values, by these rules:
   measure of parameter stability.
 
 **Portfolio.** All windows of one rolling experiment share one branch,
-`research/<id>`. Each window's report archives as its own package with
-`investor portfolio archive ... --path backtests/<strategy>/<INSTRUMENT>/<Interval>/<experiment>/<run>/oos<YYYY>`.
-The consolidated report and `report.md` go in the run directory above the window
-packages. Reconcile each window's runs as for a single experiment.
+`research/<id>`. Each window's report archives as its own package, beside the
+others:
+`investor portfolio archive ... --path backtests/<strategy>/<INSTRUMENT>/<Interval>/<experiment>/<run>-oos<YYYY>`.
+
+The consolidated report goes, as `rolling.json` with `report.md`, in
+`.../<experiment>/<run>/`. That directory is not a package. Reconcile each window's
+runs as for a single experiment. WFA-03 run1 is the first:
+[portfolio `backtests/emax/EURUSD/H1/wfa03/run1`](https://github.com/rustyeddy/portfolio/tree/main/backtests/emax/EURUSD/H1/wfa03/run1).
 
 ## Where official results go
 
