@@ -67,8 +67,9 @@ by default) is the source of truth for backtest runs and studies once their
 evidence is finalized and archived. See [docs/portfolio.md](docs/portfolio.md).
 
 - **Access:** Investor may read and write the Portfolio repository, create
-  branches and worktrees in it, commit, push, and open Portfolio pull requests.
-  Investor never merges a Portfolio PR, never switches or modifies the main
+  branches and worktrees in it, commit, push, and open and merge Portfolio pull
+  requests (merging under the [Git and review rules](#git-and-review-rules)).
+  Investor never switches or modifies the main
   Portfolio checkout, and never writes into an existing experiment package, with
   one exception: completing a package that was merged partial. That happens only
   when it makes the package complete, adds only the missing run files and
