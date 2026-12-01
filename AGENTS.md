@@ -103,6 +103,11 @@ evidence is finalized and archived. See [docs/portfolio.md](docs/portfolio.md).
 - Open a focused PR linked to the issue. Do not merge your own PR without Rusty's explicit approval.
 - Run `go test -race ./...` and `go vet ./...` for Go changes; report failures and any checks not run.
 - Review correctness, simplicity, boundaries, tests, and documentation. Address feedback before requesting approval.
+- When Rusty asks for a PR review or merge-readiness check, post the review on the
+  GitHub PR by default, including for Portfolio PRs. Use inline comments for
+  line-specific findings and a review summary for the overall verdict. Then
+  summarize the verdict in chat. Follow the existing rules for formal approval
+  and merge.
 - Do not force-push `main`, bypass protected workflows, or silently change trading risk policy.
 - If permissions or required approval are missing, stop and ask.
 
