@@ -27,7 +27,11 @@ depend on the family, and a key of another family is an error:
 | `emax` (the default when `family` is absent) | `strategies/cmd/emax` | `short`, `long`, `stop` | short × long × stop in the order written, skipping those whose short window is not below the long |
 | `mrv` | `strategies/cmd/mrv` | `lookback` (integer ≥ 2), `entry` (0 < x < 1), `stop` | lookback × entry × stop in the order written |
 
-`stop` is a decimal fraction of the price, 0 < x < 1, for both. Investor passes a
+`stop` is a decimal fraction of the price, 0 < x < 1, for both. `entry` and `stop`
+are validated with the grammar the strategies parse them with (Trader's
+`num.ParseRate`): plain decimal digits with at most eight decimal places, so
+`1/250`, `4e-3` and `0.000000001` are refused before anything runs. A key of the
+other family is refused even when its value is `[]` or `null`. Investor passes a
 configuration as the strategy's flags: `-short`/`-long`/`-stop` for EMAX,
 `-lookback`/`-entry`/`-stop` for MRV, after `-trader`, `-instrument`, `-interval`,
 `-from` and `-to`, and before `-tick`. Specs without `family`, including every
