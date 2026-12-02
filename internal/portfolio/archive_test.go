@@ -590,3 +590,17 @@ func TestBranchID(t *testing.T) {
 		t.Errorf("rolling window: %q", got)
 	}
 }
+
+// An MRV experiment archives under backtests/mrv, like any other strategy.
+func TestArchiveTakesAnMRVExperiment(t *testing.T) {
+	w := newWorkspace(t, nil)
+	req := w.request()
+	req.Path = "backtests/mrv/EURUSD/H1/wfa09/run1"
+	e, _, err := Archive(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Evidence != Complete || e.Path != req.Path {
+		t.Fatalf("experiment = %+v", e)
+	}
+}

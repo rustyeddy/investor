@@ -6,6 +6,7 @@
 package wfa
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/rustyeddy/trader/num"
 )
 
 // Window is a UTC range: From inclusive, To exclusive.
@@ -21,20 +24,96 @@ type Window struct {
 	To   time.Time `json:"to"`
 }
 
-// Params is one EMAX configuration. Stop is a decimal fraction of the price,
-// kept as the string passed on the command line.
+// Strategy families: which standalone strategy the experiment runs, and so
+// which parameters its grid has.
+const (
+	FamilyEMAX = "emax" // EMA crossover: short, long, stop.
+	FamilyMRV  = "mrv"  // Mean reversion: lookback, entry, stop.
+)
+
+// Params is one configuration of the experiment's family: EMAX sets Short and
+// Long, MRV sets Lookback and Entry, and both set Stop. Entry and Stop are
+// decimal fractions, kept as the strings passed on the command line. The
+// fields of the other family are zero and omitted from JSON, so EMAX
+// configurations read and write as they always have.
 type Params struct {
-	Short int    `json:"short"`
-	Long  int    `json:"long"`
-	Stop  string `json:"stop"`
+	Short    int    `json:"short,omitempty"`
+	Long     int    `json:"long,omitempty"`
+	Lookback int    `json:"lookback,omitempty"`
+	Entry    string `json:"entry,omitempty"`
+	Stop     string `json:"stop"`
 }
 
-// Grid lists the values to combine. Configurations are the cross product, in
-// the order written, skipping those whose short window is not below the long.
+// String names the configuration by its parameters.
+func (p Params) String() string {
+	if p.Lookback != 0 || p.Entry != "" {
+		return fmt.Sprintf("lookback=%d entry=%s stop=%s", p.Lookback, p.Entry, p.Stop)
+	}
+	return fmt.Sprintf("short=%d long=%d stop=%s", p.Short, p.Long, p.Stop)
+}
+
+// Grid lists the values to combine; the keys allowed depend on the family
+// (see Spec.Validate). Configurations are the cross product, in the order
+// written: EMAX short x long x stop, skipping those whose short window is not
+// below the long; MRV lookback x entry x stop.
 type Grid struct {
-	Short []int    `json:"short"`
-	Long  []int    `json:"long"`
-	Stop  []string `json:"stop"`
+	Short    []int    `json:"short,omitempty"`
+	Long     []int    `json:"long,omitempty"`
+	Lookback []int    `json:"lookback,omitempty"`
+	Entry    []string `json:"entry,omitempty"`
+	Stop     []string `json:"stop"`
+
+	// written holds the keys a decoded spec wrote, even as [] or null, so a key
+	// of the other family is refused whatever its value.
+	written uint8
+}
+
+const (
+	wroteShort uint8 = 1 << iota
+	wroteLong
+	wroteLookback
+	wroteEntry
+)
+
+// UnmarshalJSON decodes the grid, refusing unknown keys, and remembers which
+// keys were written.
+func (g *Grid) UnmarshalJSON(b []byte) error {
+	type plain Grid // without this method
+	var p plain
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return err
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(b, &keys); err != nil {
+		return err
+	}
+	*g = Grid(p)
+	g.written = 0
+	for k := range keys { // encoding/json matches keys without regard to case
+		switch strings.ToLower(k) {
+		case "short":
+			g.written |= wroteShort
+		case "long":
+			g.written |= wroteLong
+		case "lookback":
+			g.written |= wroteLookback
+		case "entry":
+			g.written |= wroteEntry
+		}
+	}
+	return nil
+}
+
+// emaxKeys and mrvKeys report whether the grid uses, or a spec file wrote, a key
+// only that family has.
+func (g Grid) emaxKeys() bool {
+	return len(g.Short) > 0 || len(g.Long) > 0 || g.written&(wroteShort|wroteLong) != 0
+}
+
+func (g Grid) mrvKeys() bool {
+	return len(g.Lookback) > 0 || len(g.Entry) > 0 || g.written&(wroteLookback|wroteEntry) != 0
 }
 
 // Selection is the training-only rule that picks the configuration. See Score.
@@ -45,6 +124,9 @@ type Selection struct {
 
 // Strategy says how to run the standalone strategy process.
 type Strategy struct {
+	// Family is FamilyEMAX or FamilyMRV; empty means EMAX, so specs written
+	// before MRV keep their meaning. See Spec.Family.
+	Family     string `json:"family,omitempty"`
 	Executable string `json:"executable"`
 	Trader     string `json:"trader"` // Trader's strategy address, loopback.
 	Tick       string `json:"tick,omitempty"`
@@ -151,6 +233,28 @@ func (s Spec) Validate() error {
 	if strings.TrimSpace(s.Strategy.Executable) == "" || strings.TrimSpace(s.Strategy.Trader) == "" {
 		bad("strategy.executable and strategy.trader are required")
 	}
+	switch s.Family() {
+	case FamilyEMAX:
+		if s.Grid.mrvKeys() {
+			bad("grid: lookback and entry are MRV parameters, not EMAX's (short, long, stop)")
+		}
+	case FamilyMRV:
+		if s.Grid.emaxKeys() {
+			bad("grid: short and long are EMAX parameters, not MRV's (lookback, entry, stop)")
+		}
+		for _, n := range s.Grid.Lookback {
+			if n < 2 {
+				bad("grid lookback %d must be at least 2", n)
+			}
+		}
+		for _, e := range s.Grid.Entry {
+			if !fraction(e) {
+				bad("grid entry %q must be a decimal fraction of the average, above 0 and below 1, with at most 8 decimal places", e)
+			}
+		}
+	default:
+		bad("strategy.family %q (want %q or %q)", s.Strategy.Family, FamilyEMAX, FamilyMRV)
+	}
 	if len(s.Configs()) == 0 {
 		bad("the grid has no valid configuration")
 	}
@@ -171,11 +275,11 @@ func (s Spec) Validate() error {
 			bad("strategy.tick %q must be a positive decimal", s.Strategy.Tick)
 		}
 	}
-	for _, c := range s.Configs() {
-		// EMAX accepts a stop that is a fraction of the price: 0 < stop < 1. This is
-		// the price distance of the stop, not Trader's per-trade risk.
-		if r, ok := new(big.Rat).SetString(c.Stop); !ok || r.Sign() <= 0 || r.Cmp(big.NewRat(1, 1)) >= 0 {
-			bad("grid stop %q must be a decimal fraction of the price, above 0 and below 1", c.Stop)
+	for _, st := range s.Grid.Stop {
+		// Both families take a stop that is a fraction of the price: 0 < stop < 1.
+		// This is the price distance of the stop, not Trader's per-trade risk.
+		if !fraction(st) {
+			bad("grid stop %q must be a decimal fraction of the price, above 0 and below 1, with at most 8 decimal places", st)
 		}
 	}
 	if s.RunTimeout <= 0 {
@@ -184,9 +288,38 @@ func (s Spec) Validate() error {
 	return errors.Join(errs...)
 }
 
-// Configs expands the grid.
+// fraction reports whether v is a rate strictly between 0 and 1, in the exact
+// decimal grammar the strategies parse it with (Trader's num.ParseRate: digits,
+// at most eight fraction digits, no fractions such as 1/250, no exponents).
+func fraction(v string) bool {
+	r, err := num.ParseRate(v)
+	return err == nil && r.Sign() > 0 && r.Cmp(num.MustParseRate("1")) < 0
+}
+
+// Family is the spec's strategy family, FamilyEMAX when none is given.
+func (s Spec) Family() string {
+	if s.Strategy.Family == "" {
+		return FamilyEMAX
+	}
+	return s.Strategy.Family
+}
+
+// Configs expands the grid of the spec's family.
 func (s Spec) Configs() []Params {
 	var out []Params
+	if s.Family() == FamilyMRV {
+		for _, lb := range s.Grid.Lookback {
+			for _, e := range s.Grid.Entry {
+				for _, st := range s.Grid.Stop {
+					out = append(out, Params{Lookback: lb, Entry: e, Stop: st})
+				}
+			}
+		}
+		return out
+	}
+	if s.Family() != FamilyEMAX {
+		return nil
+	}
 	for _, sh := range s.Grid.Short {
 		for _, lg := range s.Grid.Long {
 			if sh < 1 || sh >= lg {

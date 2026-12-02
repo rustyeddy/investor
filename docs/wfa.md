@@ -5,7 +5,7 @@ every grid configuration is backtested on the training window, one is chosen fro
 training results alone, and exactly that one is backtested once out of sample.
 
 Trader owns the data, fills, risk and accounting, and the RunIDs. The standalone
-strategy (`strategies/cmd/emax`) connects to `trader serve` over loopback TCP/JSON
+strategy (`strategies/cmd/emax` or `strategies/cmd/mrv`) connects to `trader serve` over loopback TCP/JSON
 and asks for one historical run. Investor launches those processes one at a time,
 reads each result, chooses, and records. All logic is in `internal/wfa`; the cobra
 command in `cmd/investor/wfa.go` only turns flags into arguments and prints.
@@ -18,8 +18,27 @@ out-of-sample result exists: instrument, interval, the training and test windows
 Validation rejects overlapping windows and any window that reaches
 `holdout_start` (the untouched final holdout), and unknown fields.
 
-The grid is the cross product of `short`, `long` and `stop`, in the order written,
-skipping configurations whose short window is not below the long.
+**Strategy family.** `strategy.family` names the standalone strategy, and with it
+the grid's parameters. Every family uses the same `grid` object; the keys it allows
+depend on the family, and a key of another family is an error:
+
+| Family | Strategy | Grid keys | Configurations |
+|---|---|---|---|
+| `emax` (the default when `family` is absent) | `strategies/cmd/emax` | `short`, `long`, `stop` | short × long × stop in the order written, skipping those whose short window is not below the long |
+| `mrv` | `strategies/cmd/mrv` | `lookback` (integer ≥ 2), `entry` (0 < x < 1), `stop` | lookback × entry × stop in the order written |
+
+`stop` is a decimal fraction of the price, 0 < x < 1, for both. `entry` and `stop`
+are validated with the grammar the strategies parse them with (Trader's
+`num.ParseRate`): plain decimal digits with at most eight decimal places, so
+`1/250`, `4e-3` and `0.000000001` are refused before anything runs. A key of the
+other family is refused even when its value is `[]` or `null`. Investor passes a
+configuration as the strategy's flags: `-short`/`-long`/`-stop` for EMAX,
+`-lookback`/`-entry`/`-stop` for MRV, after `-trader`, `-instrument`, `-interval`,
+`-from` and `-to`, and before `-tick`. Specs without `family`, including every
+archived EMAX manifest, keep their meaning. Reports carry the family in their spec,
+and each configuration names its own parameters (`{"lookback": 20, "entry":
+"0.002", "stop": "0.01"}`). `examples/wfa-mrv-eurusd.json` is an example MRV spec,
+not a registered experiment.
 
 ## Selection
 
@@ -27,8 +46,16 @@ Score is `net_return = (equity - initial balance) / initial balance`, from Trade
 run summary, as an exact decimal. A run is ineligible, never scored as zero, if the
 process failed or timed out, the status is not `completed`, the summary is missing
 or unreadable, the initial balance is not positive, or it has fewer than
-`min_trades` trades. The highest score wins; ties go to the smaller long window,
-then the smaller short window, then the smaller stop. If nothing is eligible the
+`min_trades` trades. The highest score wins. Ties are broken by a fixed order of
+the family's parameters, so the choice never depends on run order:
+- **EMAX:** the smaller long window, then the smaller short window, then the smaller
+  stop.
+- **MRV:** the smaller lookback, then the larger entry threshold (fewer trades,
+  less spread paid), then the smaller stop. A tie between 20/0.002/0.01 and
+  20/0.004/0.01 goes to 20/0.004/0.01.
+
+The order only makes the choice deterministic; it claims nothing about which values
+are better. If nothing is eligible the
 report says `no_eligible_selection` and the out-of-sample window is not used. A
 rolling experiment's windows are stricter: a failed training run stops the window
 (see [Rolling walk-forward](#rolling-walk-forward-wfa-03)).
@@ -51,7 +78,7 @@ never overwritten; reruns need a new `id`. A short summary is printed.
 
 ## Stop distance versus risk
 
-EMAX's `stop` is a **price-distance stop**: a fraction of the entry price, so
+The `stop` of EMAX and MRV is a **price-distance stop**: a fraction of the entry price, so
 `0.01` is 1% of the price. It is not Trader's per-trade risk (1% of equity), which
 Trader uses to size the position from that stop distance. Validation requires
 every grid stop to be a decimal above 0 and below 1.

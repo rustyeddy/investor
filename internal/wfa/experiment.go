@@ -137,8 +137,8 @@ func (e Experiment) Execute(ctx context.Context) (Report, error) {
 		rep.Scores = append(rep.Scores, Score(run, sp.Selection))
 		if e.StrictTraining && !run.OK() {
 			rep.Status = StatusTrainFailed
-			rep.Rationale = fmt.Sprintf("training run short=%d long=%d stop=%s failed (%s); no configuration was chosen and the OOS window was not used.",
-				p.Short, p.Long, p.Stop, runReason(run))
+			rep.Rationale = fmt.Sprintf("training run %s failed (%s); no configuration was chosen and the OOS window was not used.",
+				p, runReason(run))
 			return rep, fmt.Errorf("training run failed: %s", runReason(run))
 		}
 	}
@@ -148,7 +148,7 @@ func (e Experiment) Execute(ctx context.Context) (Report, error) {
 		return rep, errors.New(bad)
 	}
 
-	best := Choose(rep.Scores)
+	best := Choose(rep.Scores, sp.Family())
 	if best < 0 {
 		rep.Status = StatusNoEligible
 		rep.Rationale = fmt.Sprintf("none of %d configurations was eligible (minimum %d trades, completed run required); the OOS window was not used.", len(configs), sp.Selection.MinTrades)
@@ -156,8 +156,8 @@ func (e Experiment) Execute(ctx context.Context) (Report, error) {
 	}
 	chosen := rep.Scores[best]
 	rep.Selected = &chosen.Params
-	rep.Rationale = fmt.Sprintf("highest training %s %s among %d eligible of %d (ties: smaller long, short, stop); chosen from training only.",
-		sp.Selection.Metric, chosen.Score, countEligible(rep.Scores), len(configs))
+	rep.Rationale = fmt.Sprintf("highest training %s %s among %d eligible of %d (ties: %s); chosen from training only.",
+		sp.Selection.Metric, chosen.Score, countEligible(rep.Scores), len(configs), TieBreak(sp.Family()))
 
 	if err := ctx.Err(); err != nil {
 		rep.Status = StatusInterrupted

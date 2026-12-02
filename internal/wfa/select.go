@@ -76,37 +76,66 @@ func decimal(s string) (*big.Rat, error) {
 	return r, nil
 }
 
-// Choose picks the eligible configuration with the highest score. Ties go to
-// the configuration with the smaller long window, then smaller short window,
-// then smaller stop, so the choice never depends on run order. It returns -1
-// when nothing is eligible.
-func Choose(scored []Scored) int {
+// Choose picks the eligible configuration with the highest score. Ties are
+// broken by a fixed order of the family's parameters, so the choice never
+// depends on run order:
+//   - EMAX: the smaller long window, then the smaller short window, then the
+//     smaller stop;
+//   - MRV: the smaller lookback, then the larger entry threshold, then the
+//     smaller stop.
+//
+// It returns -1 when nothing is eligible.
+func Choose(scored []Scored, family string) int {
 	best := -1
 	for i, c := range scored {
 		if !c.Eligible {
 			continue
 		}
-		if best < 0 || better(c, scored[best]) {
+		if best < 0 || better(c, scored[best], family) {
 			best = i
 		}
 	}
 	return best
 }
 
-func better(a, b Scored) bool {
+// TieBreak describes Choose's tie-break order for a family.
+func TieBreak(family string) string {
+	if family == FamilyMRV {
+		return "smaller lookback, larger entry, smaller stop"
+	}
+	return "smaller long, short, stop"
+}
+
+func better(a, b Scored, family string) bool {
 	if c := a.rat.Cmp(b.rat); c != 0 {
 		return c > 0
 	}
-	if a.Params.Long != b.Params.Long {
-		return a.Params.Long < b.Params.Long
+	x, y := a.Params, b.Params
+	if family == FamilyMRV {
+		if x.Lookback != y.Lookback {
+			return x.Lookback < y.Lookback
+		}
+		if c := cmpDecimal(x.Entry, y.Entry); c != 0 {
+			return c > 0
+		}
+		return cmpDecimal(x.Stop, y.Stop) < 0
 	}
-	if a.Params.Short != b.Params.Short {
-		return a.Params.Short < b.Params.Short
+	if x.Long != y.Long {
+		return x.Long < y.Long
 	}
-	as, e1 := decimal(a.Params.Stop)
-	bs, e2 := decimal(b.Params.Stop)
+	if x.Short != y.Short {
+		return x.Short < y.Short
+	}
+	return cmpDecimal(x.Stop, y.Stop) < 0
+}
+
+// cmpDecimal compares two decimal strings by value, or as strings if either
+// is unreadable (validation rules that out).
+func cmpDecimal(a, b string) int {
+	x, e1 := decimal(a)
+	y, e2 := decimal(b)
 	if e1 != nil || e2 != nil {
-		return a.Params.Stop < b.Params.Stop
+		return strings.Compare(a, b)
 	}
-	return as.Cmp(bs) < 0
+	return x.Cmp(y)
 }

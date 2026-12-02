@@ -53,10 +53,10 @@ func (r Report) Summary() string {
 		if !s.Eligible {
 			verdict = "ineligible: " + s.Reason
 		}
-		fmt.Fprintf(&b, "train short=%d long=%d stop=%s run=%s trades=%d  %s\n", s.Params.Short, s.Params.Long, s.Params.Stop, orDash(s.RunID), s.Trades, verdict)
+		fmt.Fprintf(&b, "train %s run=%s trades=%d  %s\n", s.Params, orDash(s.RunID), s.Trades, verdict)
 	}
 	if r.Selected != nil {
-		fmt.Fprintf(&b, "selected short=%d long=%d stop=%s: %s\n", r.Selected.Short, r.Selected.Long, r.Selected.Stop, r.Rationale)
+		fmt.Fprintf(&b, "selected %s: %s\n", r.Selected, r.Rationale)
 	} else {
 		fmt.Fprintf(&b, "selected none: %s\n", r.Rationale)
 	}
