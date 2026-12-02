@@ -43,9 +43,9 @@ func (f *windowRunner) Run(_ context.Context, s RunSpec) Run {
 }
 
 var (
-	pA = Params{2, 4, "0.01"}
-	pB = Params{2, 10, "0.01"}
-	pC = Params{5, 10, "0.01"}
+	pA = Params{Short: 2, Long: 4, Stop: "0.01"}
+	pB = Params{Short: 2, Long: 10, Stop: "0.01"}
+	pC = Params{Short: 5, Long: 10, Stop: "0.01"}
 )
 
 // testRolling is two windows: train 2010-2014 -> test 2015, train 2011-2015 -> test 2016.

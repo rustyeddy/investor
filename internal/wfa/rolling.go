@@ -312,7 +312,7 @@ func (r RollingReport) Summary() string {
 	for _, w := range r.Windows {
 		sel := "none"
 		if w.Selected != nil {
-			sel = fmt.Sprintf("short=%d long=%d stop=%s", w.Selected.Short, w.Selected.Long, w.Selected.Stop)
+			sel = w.Selected.String()
 		}
 		fmt.Fprintf(&b, "%s train [%s, %s) test [%s, %s) %s selected %s oos=%s trades=%d net_return=%s max_dd%%=%s\n",
 			w.ID, dateOnly(w.Train.From), dateOnly(w.Train.To), dateOnly(w.Test.From), dateOnly(w.Test.To), w.Status, sel,

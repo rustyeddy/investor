@@ -54,7 +54,7 @@ func TestConfigsSkipInvalidAndKeepOrder(t *testing.T) {
 	s := testSpec()
 	s.Grid = Grid{Short: []int{5, 2}, Long: []int{4, 10}, Stop: []string{"0.02", "0.01"}}
 	got := s.Configs()
-	want := []Params{{5, 10, "0.02"}, {5, 10, "0.01"}, {2, 4, "0.02"}, {2, 4, "0.01"}, {2, 10, "0.02"}, {2, 10, "0.01"}}
+	want := []Params{{Short: 5, Long: 10, Stop: "0.02"}, {Short: 5, Long: 10, Stop: "0.01"}, {Short: 2, Long: 4, Stop: "0.02"}, {Short: 2, Long: 4, Stop: "0.01"}, {Short: 2, Long: 10, Stop: "0.02"}, {Short: 2, Long: 10, Stop: "0.01"}}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("configs = %v, want %v", got, want)
 	}
@@ -112,16 +112,16 @@ func TestChooseByScoreThenTieBreak(t *testing.T) {
 			Summary: &Summary{InitialBalance: Money{"10000.00", "USD"}, Equity: Money{eq, "USD"}, Trades: trades}}}, sel)
 	}
 	scored := []Scored{
-		mk(Params{5, 10, "0.01"}, "10500.00", 9),
-		mk(Params{2, 10, "0.01"}, "10500.00", 9), // Ties with the first; smaller short wins.
-		mk(Params{2, 4, "0.01"}, "10500.00", 9),  // Ties again; smaller long wins.
-		mk(Params{2, 4, "0.02"}, "12000.00", 2),  // Best score but too few trades.
-		mk(Params{3, 4, "0.01"}, "9000.00", 9),
+		mk(Params{Short: 5, Long: 10, Stop: "0.01"}, "10500.00", 9),
+		mk(Params{Short: 2, Long: 10, Stop: "0.01"}, "10500.00", 9), // Ties with the first; smaller short wins.
+		mk(Params{Short: 2, Long: 4, Stop: "0.01"}, "10500.00", 9),  // Ties again; smaller long wins.
+		mk(Params{Short: 2, Long: 4, Stop: "0.02"}, "12000.00", 2),  // Best score but too few trades.
+		mk(Params{Short: 3, Long: 4, Stop: "0.01"}, "9000.00", 9),
 	}
 	if scored[3].Eligible || !strings.Contains(scored[3].Reason, "fewer than") {
 		t.Errorf("min trades not enforced: %+v", scored[3])
 	}
-	if got := Choose(scored); got != 2 {
+	if got := Choose(scored, FamilyEMAX); got != 2 {
 		t.Errorf("chose %d, want 2", got)
 	}
 	if scored[0].Score != "0.05000000" || scored[4].Score != "-0.10000000" {
@@ -143,7 +143,7 @@ func TestScoreNeverTreatsFailureAsZero(t *testing.T) {
 			t.Errorf("%s: %+v", name, s)
 		}
 	}
-	if Choose(nil) != -1 {
+	if Choose(nil, FamilyEMAX) != -1 {
 		t.Error("choice from nothing")
 	}
 }
@@ -151,13 +151,13 @@ func TestScoreNeverTreatsFailureAsZero(t *testing.T) {
 func TestExecuteTrainsThenOneOOSRunOfTheChoice(t *testing.T) {
 	spec := testSpec()
 	f := &fakeRunner{trades: 9, equity: map[Params]string{
-		{2, 4, "0.01"}: "10100.00", {2, 10, "0.01"}: "10900.00", // {5, 10} is missing, so it fails.
+		{Short: 2, Long: 4, Stop: "0.01"}: "10100.00", {Short: 2, Long: 10, Stop: "0.01"}: "10900.00", // {5, 10} is missing, so it fails.
 	}}
 	rep, err := Experiment{Spec: spec, Runner: f, Now: func() time.Time { return day(2026, 1, 2) }}.Execute(context.Background())
 	if err != nil || rep.Status != StatusComplete {
 		t.Fatalf("status %s, err %v", rep.Status, err)
 	}
-	if want := (Params{2, 10, "0.01"}); rep.Selected == nil || *rep.Selected != want {
+	if want := (Params{Short: 2, Long: 10, Stop: "0.01"}); rep.Selected == nil || *rep.Selected != want {
 		t.Fatalf("selected %+v", rep.Selected)
 	}
 	// Exactly the grid on training, then one OOS run, on the exact boundaries.
@@ -186,7 +186,7 @@ func TestExecuteTrainsThenOneOOSRunOfTheChoice(t *testing.T) {
 
 func TestOOSDoesNotInfluenceChoice(t *testing.T) {
 	spec := testSpec()
-	train := map[Params]string{{2, 4, "0.01"}: "10100.00", {2, 10, "0.01"}: "10900.00"}
+	train := map[Params]string{{Short: 2, Long: 4, Stop: "0.01"}: "10100.00", {Short: 2, Long: 10, Stop: "0.01"}: "10900.00"}
 	a := &fakeRunner{trades: 9, equity: train}
 	repA, _ := Experiment{Spec: spec, Runner: a}.Execute(context.Background())
 	// A runner whose OOS answers differ must not change which configuration is chosen.
@@ -208,7 +208,7 @@ func (p *phaseRunner) Run(ctx context.Context, s RunSpec) Run {
 }
 
 func TestNoEligibleSkipsOOS(t *testing.T) {
-	f := &fakeRunner{trades: 1, equity: map[Params]string{{2, 4, "0.01"}: "10100.00"}}
+	f := &fakeRunner{trades: 1, equity: map[Params]string{{Short: 2, Long: 4, Stop: "0.01"}: "10100.00"}}
 	rep, err := Experiment{Spec: testSpec(), Runner: f}.Execute(context.Background())
 	if err != nil || rep.Status != StatusNoEligible || rep.Selected != nil || rep.OOS != nil {
 		t.Fatalf("%s %v %+v", rep.Status, err, rep)
@@ -221,7 +221,7 @@ func TestNoEligibleSkipsOOS(t *testing.T) {
 }
 
 func TestOOSFailureIsAnError(t *testing.T) {
-	f := &fakeRunner{trades: 9, equity: map[Params]string{{2, 4, "0.01"}: "10100.00"}}
+	f := &fakeRunner{trades: 9, equity: map[Params]string{{Short: 2, Long: 4, Stop: "0.01"}: "10100.00"}}
 	r := &failOOS{f}
 	rep, err := Experiment{Spec: testSpec(), Runner: r}.Execute(context.Background())
 	if err == nil || rep.Status != StatusTestFailed || rep.OOS == nil || rep.OOS.OK() {
@@ -240,7 +240,7 @@ func (f *failOOS) Run(ctx context.Context, s RunSpec) Run {
 
 func TestPreflight(t *testing.T) {
 	spec := testSpec()
-	f := &fakeRunner{trades: 9, equity: map[Params]string{{2, 4, "0.01"}: "10100.00"}}
+	f := &fakeRunner{trades: 9, equity: map[Params]string{{Short: 2, Long: 4, Stop: "0.01"}: "10100.00"}}
 	rep, err := Experiment{Spec: spec, Runner: f, Source: stubSource{err: market.ErrIncomplete}}.Execute(context.Background())
 	if err == nil || rep.Status != StatusPreflight || len(f.calls) != 0 {
 		t.Fatalf("%s %v calls=%d", rep.Status, err, len(f.calls))
@@ -276,7 +276,7 @@ func (s stubSource) Bars(_ context.Context, r market.Request) (market.Bars, erro
 
 func TestReportDeterministicAndNotOverwritten(t *testing.T) {
 	run := func() Report {
-		f := &fakeRunner{trades: 9, equity: map[Params]string{{2, 4, "0.01"}: "10100.00", {2, 10, "0.01"}: "10900.00"}}
+		f := &fakeRunner{trades: 9, equity: map[Params]string{{Short: 2, Long: 4, Stop: "0.01"}: "10100.00", {Short: 2, Long: 10, Stop: "0.01"}: "10900.00"}}
 		rep, err := Experiment{Spec: testSpec(), Runner: f, Now: func() time.Time { return day(2026, 1, 2) }}.Execute(context.Background())
 		if err != nil {
 			t.Fatal(err)
@@ -308,7 +308,7 @@ func TestReportDeterministicAndNotOverwritten(t *testing.T) {
 
 func TestProcessArgsAndFailures(t *testing.T) {
 	p := &Process{Strategy: Strategy{Executable: "x", Trader: "127.0.0.1:9100", Tick: "0.00001"}, Instr: "EURUSD", Interval: "h1", Timeout: time.Second}
-	got := strings.Join(p.Args(RunSpec{Params: Params{2, 10, "0.01"}, Window: Window{day(2010, 1, 1), day(2015, 1, 1)}}), " ")
+	got := strings.Join(p.Args(RunSpec{Params: Params{Short: 2, Long: 10, Stop: "0.01"}, Window: Window{day(2010, 1, 1), day(2015, 1, 1)}}), " ")
 	want := "-trader 127.0.0.1:9100 -instrument EURUSD -interval h1 -from 2010-01-01T00:00:00Z -to 2015-01-01T00:00:00Z -short 2 -long 10 -stop 0.01 -tick 0.00001"
 	if got != want {
 		t.Errorf("args\n got %s\nwant %s", got, want)
@@ -371,7 +371,7 @@ func TestValidateStopAndBalance(t *testing.T) {
 func TestBalanceMismatchStopsBeforeOOS(t *testing.T) {
 	spec := testSpec()
 	spec.ExpectedInitialBalance = "20000" // The fake runner reports 10000.
-	f := &fakeRunner{trades: 9, equity: map[Params]string{{2, 4, "0.01"}: "10100.00"}}
+	f := &fakeRunner{trades: 9, equity: map[Params]string{{Short: 2, Long: 4, Stop: "0.01"}: "10100.00"}}
 	rep, err := Experiment{Spec: spec, Runner: f}.Execute(context.Background())
 	if err == nil || rep.Status != StatusMismatch || rep.OOS != nil || rep.Provenance["trader_initial_balance"] != "10000 USD" {
 		t.Fatalf("%s %v %v", rep.Status, err, rep.Provenance)
@@ -429,7 +429,7 @@ func TestSourceFromSpec(t *testing.T) {
 func TestCurrencyMismatchStopsBeforeOOS(t *testing.T) {
 	spec := testSpec()
 	spec.ExpectedCurrency = "EUR" // The fake runner reports USD.
-	f := &fakeRunner{trades: 9, equity: map[Params]string{{2, 4, "0.01"}: "10100.00"}}
+	f := &fakeRunner{trades: 9, equity: map[Params]string{{Short: 2, Long: 4, Stop: "0.01"}: "10100.00"}}
 	rep, err := Experiment{Spec: spec, Runner: f}.Execute(context.Background())
 	if err == nil || rep.Status != StatusMismatch || rep.OOS != nil {
 		t.Fatalf("%s %v", rep.Status, err)
@@ -456,7 +456,7 @@ func TestTraderVersion(t *testing.T) {
 		t.Errorf("missing: %q", v)
 	}
 	// It reaches the report; with no executable it says unknown.
-	f := &fakeRunner{trades: 9, equity: map[Params]string{{2, 4, "0.01"}: "10100.00"}}
+	f := &fakeRunner{trades: 9, equity: map[Params]string{{Short: 2, Long: 4, Stop: "0.01"}: "10100.00"}}
 	spec := testSpec()
 	spec.TraderExecutable = "trader"
 	rep, _ := Experiment{Spec: spec, Runner: f, TraderVersion: func(_ context.Context, exe string) string { return "v9 via " + exe }}.Execute(ctx)
