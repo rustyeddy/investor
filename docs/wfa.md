@@ -10,6 +10,31 @@ and asks for one historical run. Investor launches those processes one at a time
 reads each result, chooses, and records. All logic is in `internal/wfa`; the cobra
 command in `cmd/investor/wfa.go` only turns flags into arguments and prints.
 
+## Project responsibilities
+
+```mermaid
+flowchart TD
+    A["Investor research agent"] -->|Passes approved spec| I["Investor WFA runner"]
+    I -->|Checks window data via REST| T["Trader backtest engine"]
+    I -->|Launches one worker per run| S["Strategies worker"]
+    S <-->|Requests one run and receives its result| T
+    S -->|Prints RunID and summary| I
+    T -->|Writes run files to ingress| P["Portfolio evidence"]
+    I -->|Archives reports and finalized runs| P
+```
+
+**Investor** owns the experiment. The Go runner expands the grid, scores the
+training candidates, selects the winner, and runs one out-of-sample test per
+eligible window. The **Strategies** worker supplies the strategy logic.
+**Trader** owns data, simulated fills, risk, and accounting. **Portfolio**
+preserves experiment reports and the original Trader artifacts with checksums.
+
+The same researcher can draft the spec, oversee the run, and write the first
+analysis. A separate challenge pass checks the conclusion against the frozen
+spec and evidence. The [walk-forward analysis skill](../skills/walk-forward-analysis/SKILL.md)
+describes that workflow. Add its ID to the skill catalog and to the Strategy
+Researcher in a [firm configuration](skill-files.md) that needs WFA.
+
 ## Spec
 
 `examples/wfa-emax-eurusd.json` is the first experiment. It fixes, before any
