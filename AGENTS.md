@@ -81,6 +81,16 @@ evidence is finalized and archived. See [docs/portfolio.md](docs/portfolio.md).
   a run there only after its `run.json` reports a terminal status (`completed`,
   `failed` or `cancelled`), and copies it byte for byte. Trader knows nothing of
   Portfolio's layout or Git. Investor reads no other Trader files.
+- **Archive destination:** Choose the Portfolio path before running a backtest
+  or walk-forward experiment. Use
+  `backtests/<strategy>/<INSTRUMENT>/<Interval>/<experiment>/<run>/` (for example,
+  `backtests/mrv/EURUSD/H1/rolling/run1/`). Pass the package path to
+  `investor portfolio archive --path`. For rolling experiments, put the
+  consolidated report in the run directory and archive each out-of-sample
+  window in a sibling `<run>-oos<YYYY>/` package, following the
+  [rolling WFA guide](docs/wfa.md#rolling-walk-forward-wfa-03). Use a fresh run
+  directory for a rerun. Use `research/` for issue-specific investigations
+  and link to the archived backtests they cite.
 - **Workflow order:** one branch, worktree and PR per experiment, in this order:
   prepare (branch and worktree) before the run, run, archive finalized runs into
   that worktree, publish (commit, push, open the PR). Never archive into the main
