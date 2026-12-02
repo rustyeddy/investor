@@ -226,3 +226,99 @@ func TestMRVExampleSpecLoads(t *testing.T) {
 		t.Errorf("family %s, %d configs", s.Family(), len(s.Configs()))
 	}
 }
+
+// loadJSON writes a spec file with one grid and loads it.
+func loadJSON(t *testing.T, s Spec, grid string) error {
+	t.Helper()
+	data, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["grid"] = json.RawMessage(grid)
+	if data, err = json.Marshal(m); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "spec.json")
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = LoadSpec(path)
+	return err
+}
+
+// A key of the other family is refused whatever its value, empty and null
+// included, in a single spec and in a rolling spec's base.
+func TestSpecRefusesTheOtherFamilysKeysEvenEmpty(t *testing.T) {
+	mrvGrid := `"lookback": [20], "entry": ["0.002"], "stop": ["0.01"]`
+	emaxGrid := `"short": [5], "long": [20], "stop": ["0.01"]`
+	cases := []struct {
+		spec  Spec
+		grid  string
+		want  string
+		valid bool
+	}{
+		{testMRVSpec(), `{` + mrvGrid + `}`, "", true},
+		{testMRVSpec(), `{` + mrvGrid + `, "short": []}`, "short and long are EMAX", false},
+		{testMRVSpec(), `{` + mrvGrid + `, "long": null}`, "short and long are EMAX", false},
+		{testMRVSpec(), `{` + mrvGrid + `, "Short": []}`, "short and long are EMAX", false},
+		{testSpec(), `{` + emaxGrid + `}`, "", true},
+		{testSpec(), `{` + emaxGrid + `, "lookback": []}`, "lookback and entry are MRV", false},
+		{testSpec(), `{` + emaxGrid + `, "entry": null}`, "lookback and entry are MRV", false},
+		{testSpec(), `{` + emaxGrid + `, "lookbak": [20]}`, "unknown field", false},
+	}
+	for _, c := range cases {
+		err := loadJSON(t, c.spec, c.grid)
+		if c.valid != (err == nil) || err != nil && !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s grid %s: %v", c.spec.Family(), c.grid, err)
+		}
+	}
+
+	// The rolling base is held to the same rule.
+	r := testRolling()
+	r.Base.Strategy.Family = FamilyMRV
+	data, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := strings.Replace(string(data), `"grid":{`, `"grid":{"short":[],`, 1)
+	path := filepath.Join(t.TempDir(), "rolling.json")
+	if err := os.WriteFile(path, []byte(bad), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadRollingSpec(path); err == nil || !strings.Contains(err.Error(), "short and long are EMAX") {
+		t.Errorf("rolling base: %v", err)
+	}
+}
+
+// Entry and stop are validated with the grammar the strategies parse them
+// with, so nothing valid here fails in the worker.
+func TestSpecRatesUseTheStrategiesGrammar(t *testing.T) {
+	for _, v := range []string{"1/250", "0.000000001", "4e-3", " 0.002", "0.002 ", "+-0.002", ".002", "0.", "0", "1", "-0.002"} {
+		s := testMRVSpec()
+		s.Grid.Entry = []string{v}
+		if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "grid entry") {
+			t.Errorf("MRV entry %q: %v", v, err)
+		}
+		s = testMRVSpec()
+		s.Grid.Stop = []string{v}
+		if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "grid stop") {
+			t.Errorf("MRV stop %q: %v", v, err)
+		}
+		e := testSpec()
+		e.Grid.Stop = []string{v}
+		if err := e.Validate(); err == nil || !strings.Contains(err.Error(), "grid stop") {
+			t.Errorf("EMAX stop %q: %v", v, err)
+		}
+	}
+	for _, v := range []string{"0.002", "0.00000001", "0.99999999"} {
+		s := testMRVSpec()
+		s.Grid.Entry, s.Grid.Stop = []string{v}, []string{v}
+		if err := s.Validate(); err != nil {
+			t.Errorf("%q refused: %v", v, err)
+		}
+	}
+}
