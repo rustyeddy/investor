@@ -374,8 +374,7 @@ func (a *assembler) opened(l line) {
 	units, uerr := num.ParseQuantity(l.Units)
 	px, perr := num.ParsePrice(l.FillPrice)
 	switch {
-	case l.ID == "" || l.Instrument == "":
-		a.issue("seq %d: an open fill without an order id or instrument", l.Seq)
+	case !a.identified(l):
 		return
 	case l.Direction != "long" && l.Direction != "short":
 		a.issue("seq %d: open %s has direction %q", l.Seq, l.ID, l.Direction)
@@ -417,7 +416,30 @@ func (a *assembler) quoteOf(instrument string) string {
 	return ""
 }
 
+// identified reports whether a fill records the order id, instrument and time
+// a trade record needs to trace and time it, and reports an issue when not.
+func (a *assembler) identified(l line) bool {
+	var missing []string
+	if l.ID == "" {
+		missing = append(missing, "order id")
+	}
+	if l.Instrument == "" {
+		missing = append(missing, "instrument")
+	}
+	if l.Time.IsZero() {
+		missing = append(missing, "time")
+	}
+	if len(missing) > 0 {
+		a.issue("seq %d: %s fill %s records no %s: not assembled", l.Seq, l.Action, orDash(l.ID), strings.Join(missing, ", "))
+		return false
+	}
+	return true
+}
+
 func (a *assembler) closed(l line) {
+	if !a.identified(l) {
+		return
+	}
 	o, pairing := a.match(l)
 	if o == nil {
 		return
@@ -521,22 +543,34 @@ func (a *assembler) pnl(o *open, l line, units num.Quantity, exit num.Price) (*w
 		a.issue("seq %d: close %s records no P&L and %s is not quoted in the account currency %s: P&L unknown", l.Seq, l.ID, o.trade.Instrument, a.account)
 		return nil, ""
 	}
-	in, err1 := o.entryPx.MulQuantity(units, a.account)
-	out, err2 := exit.MulQuantity(units, a.account)
-	if err1 != nil || err2 != nil {
-		a.issue("seq %d: close %s: %v %v", l.Seq, l.ID, err1, err2)
-		return nil, ""
-	}
-	gain, err := out.Sub(in)
-	if err == nil && o.trade.Side == "short" {
-		gain, err = gain.Neg()
-	}
+	gain, err := fillPnL(o.entryPx, exit, units, o.trade.Side == "long", a.account)
 	if err != nil {
 		a.issue("seq %d: close %s: %v", l.Seq, l.ID, err)
 		return nil, ""
 	}
 	m := toMoney(gain)
 	return &m, PnLFromFills
+}
+
+// fillPnL is a close's P&L in the operation order Trader uses: the price
+// distance times the units, rounded once, then signed by the side and the
+// direction of the move. Rounding each notional first can differ from Trader
+// for fractional quantities.
+func fillPnL(entry, exit num.Price, units num.Quantity, long bool, cur num.Currency) (num.Money, error) {
+	above := exit.Cmp(entry) >= 0
+	hi, lo := exit, entry
+	if !above {
+		hi, lo = entry, exit
+	}
+	dist, err := hi.Sub(lo)
+	if err != nil {
+		return num.Money{}, err
+	}
+	magnitude, err := dist.MulQuantity(units, cur)
+	if err != nil || above == long {
+		return magnitude, err
+	}
+	return magnitude.Neg()
 }
 
 func (a *assembler) count(p *wfa.Money) {

@@ -205,8 +205,9 @@ Several closes of one position are a partial exit each, and the trade ends when
 the units are all closed (exit cause `mixed` when the closes' causes differ).
 Positions still open at the end are listed separately, with any partial exits.
 Applied `amend` fills move a stop and are skipped. Any other fill (`add`,
-`reduce`), a close that names an unknown open or exceeds the units still open,
-an unparseable line and an out-of-order line are **issues**: the ledger never
+`reduce`), a fill without its order id, instrument or time, a close that names
+an unknown open, contradicts its side or exceeds the units still open, an
+unparseable line and an out-of-order line are **issues**: the ledger never
 guesses a fill.
 
 **Each trade** has the RunID's fills (seq, order, id, time, units, price, price
@@ -214,13 +215,15 @@ basis and spread when recorded), side, exit cause, hold time in simulated
 seconds, and:
 
 - **Realized P&L**: Trader's, when the close records it in the account currency
-  (`pnl_source` `trader`, converted instruments); otherwise (exit − entry) ×
-  units × side from the fills, when the instrument is quoted in the account
-  currency (`fills`). Otherwise it is unknown, which is an issue.
+  (`pnl_source` `trader`, converted instruments); otherwise from the fills, when
+  the instrument is quoted in the account currency (`fills`), in Trader's
+  operation order: the price distance × units, rounded once, signed by side and
+  direction. Otherwise it is unknown, which is an issue.
 - **Spread cost**: half the recorded spread × units over every fill, in the quote
   currency, an estimate against the mid price. It is left out, and the trade
-  flagged, when any fill has no spread (journals before Trader #761). Trader
-  records no commission or financing for these runs.
+  flagged, when any fill has no spread (journals before Trader #761). The
+  summary totals it per quote currency and converts nothing. Trader records no
+  commission or financing for these runs.
 
 A quote currency the run's settings do not record (older runs) is read from a
 six-letter pair's name and noted on the run. Notes do not fail a run.

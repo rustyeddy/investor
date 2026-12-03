@@ -3,6 +3,7 @@ package ledger
 import (
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -121,8 +122,9 @@ func (p *printer) trades(r Run) {
 		}
 	}
 	total := &group{}
-	var cost *num.Money
-	costed, inferred := 0, 0
+	costs := map[num.Currency]num.Money{} // estimated spread, per quote currency
+	costed := map[num.Currency]int{}
+	inferred := 0
 	for _, t := range r.Trades {
 		g := groups[t.ExitCause]
 		if g == nil {
@@ -140,14 +142,17 @@ func (p *printer) trades(r Run) {
 			inferred++
 		}
 		if t.SpreadCost != nil {
-			if v, err := num.ParseMoney(t.SpreadCost.Amount, mustCurrency(t.SpreadCost.Currency)); err == nil {
-				if cost == nil {
-					cost = &v
-					costed++
-				} else if sum, err := cost.Add(v); err == nil {
-					cost = &sum
-					costed++
-				}
+			cur := mustCurrency(t.SpreadCost.Currency)
+			v, err := num.ParseMoney(t.SpreadCost.Amount, cur)
+			if err != nil {
+				continue
+			}
+			if sum, ok := costs[cur]; ok {
+				v, err = sum.Add(v)
+			}
+			if err == nil {
+				costs[cur] = v
+				costed[cur]++
 			}
 		}
 	}
@@ -179,9 +184,13 @@ func (p *printer) trades(r Run) {
 	if p.err == nil {
 		p.err = tw.Flush()
 	}
-	if cost != nil {
-		p.f("  spread cost (half spread × units, estimated): %s over %d of %d trades\n", cost, costed, len(r.Trades))
-	} else if len(r.Trades) > 0 {
+	// Each quote currency is reported apart: the ledger converts nothing.
+	curs := slices.Collect(maps.Keys(costs))
+	slices.SortFunc(curs, func(a, b num.Currency) int { return strings.Compare(a.String(), b.String()) })
+	for _, c := range curs {
+		p.f("  spread cost (half spread × units, estimated): %s over %d of %d trades\n", costs[c], costed[c], len(r.Trades))
+	}
+	if len(curs) == 0 && len(r.Trades) > 0 {
 		p.f("  spread cost: not recorded\n")
 	}
 	if inferred > 0 {

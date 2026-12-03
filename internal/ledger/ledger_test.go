@@ -368,3 +368,61 @@ func resign(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 }
+
+// Trader multiplies the price distance by the units and rounds once; rounding
+// each notional first would make this 0.00000001 and a win.
+func TestFractionalQuantityPnLMatchesTraderRounding(t *testing.T) {
+	r := Assemble(journal(
+		`{"seq":1,"time":"2015-01-05T00:00:00Z","id":"sim-1","state":"filled","instrument":"AUDUSD","action":"open","direction":"long","units":"0.5","fill_price":"0.80000001"}`,
+		`{"seq":2,"time":"2015-01-05T01:00:00Z","id":"sim-2","state":"filled","instrument":"AUDUSD","action":"close","cause":"strategy","units":"0.5","fill_price":"0.80000002","open_order":"sim-1"}`,
+		`{"seq":3,"time":"2015-01-06T00:00:00Z","id":"sim-3","state":"filled","instrument":"AUDUSD","action":"open","direction":"short","units":"1.5","fill_price":"0.80000001"}`,
+		`{"seq":4,"time":"2015-01-06T01:00:00Z","id":"sim-4","state":"filled","instrument":"AUDUSD","action":"close","cause":"stop loss","units":"1.5","fill_price":"0.80000002","open_order":"sim-3"}`,
+	), usdResult(2, 0, 1, 1, "-0.00000002", ""))
+	if !r.Reconciled || len(r.Trades) != 2 {
+		t.Fatalf("run = %+v", r)
+	}
+	if *r.Trades[0].Realized != (wfa.Money{Amount: "0", Currency: "USD"}) || *r.Trades[1].Realized != (wfa.Money{Amount: "-0.00000002", Currency: "USD"}) {
+		t.Fatalf("realized = %+v, %+v", *r.Trades[0].Realized, *r.Trades[1].Realized)
+	}
+}
+
+func TestFillsWithoutIdentityOrTimeAreNotAssembled(t *testing.T) {
+	r := Assemble(journal(
+		`{"seq":1,"time":"2015-01-05T00:00:00Z","id":"sim-1","state":"filled","instrument":"AUDUSD","action":"open","direction":"long","units":"10","fill_price":"1"}`,
+		`{"seq":2,"time":"2015-01-05T01:00:00Z","state":"filled","instrument":"AUDUSD","action":"close","cause":"strategy","units":"10","fill_price":"1.1","open_order":"sim-1"}`,
+		`{"seq":3,"id":"sim-3","state":"filled","instrument":"AUDUSD","action":"open","direction":"long","units":"10","fill_price":"1"}`,
+	), usdResult(1, 1, 0, 0, "1", ""))
+	want := []string{"close fill - records no order id: not assembled", "out of order", "open fill sim-3 records no time: not assembled"}
+	if r.Reconciled || len(r.Trades) != 0 || len(r.Open) != 1 || len(r.Issues) != len(want) {
+		t.Fatalf("run = %+v, issues %q", r, r.Issues)
+	}
+	for i, w := range want {
+		if !strings.Contains(r.Issues[i], w) {
+			t.Fatalf("issue %d = %q, want %q", i, r.Issues[i], w)
+		}
+	}
+	if c := check(t, r, "closed trades"); c.OK {
+		t.Fatalf("a close without its id was counted: %+v", c)
+	}
+}
+
+func TestSummaryReportsSpreadCostPerQuoteCurrency(t *testing.T) {
+	r := Assemble(journal(
+		`{"seq":1,"time":"2015-01-05T00:00:00Z","id":"sim-1","state":"filled","instrument":"AUDUSD","action":"open","direction":"long","units":"10000","fill_price":"0.8","spread":"0.0002"}`,
+		`{"seq":2,"time":"2015-01-05T01:00:00Z","id":"sim-2","state":"filled","instrument":"AUDUSD","action":"close","cause":"strategy","units":"10000","fill_price":"0.801","spread":"0.0002","open_order":"sim-1"}`,
+		`{"seq":3,"time":"2015-01-06T00:00:00Z","id":"sim-3","state":"filled","instrument":"USDCAD","action":"open","direction":"long","units":"1000","fill_price":"1.2","spread":"0.0002"}`,
+		`{"seq":4,"time":"2015-01-06T01:00:00Z","id":"sim-4","state":"filled","instrument":"USDCAD","action":"close","cause":"strategy","units":"1000","fill_price":"1.2","spread":"0.0002","open_order":"sim-3","pnl":{"amount":"0","currency":"USD"}}`,
+	), usdResult(2, 1, 0, 1, "10", ""))
+	if !r.Reconciled {
+		t.Fatalf("run = %+v", r)
+	}
+	var out bytes.Buffer
+	if err := WriteSummary(&out, Ledger{Version: Version, Runs: []Run{r}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"estimated): 0.2 CAD over 1 of 2 trades", "estimated): 2 USD over 1 of 2 trades"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("summary lacks %q:\n%s", want, out.String())
+		}
+	}
+}
