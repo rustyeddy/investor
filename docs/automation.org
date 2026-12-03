@@ -1,0 +1,65 @@
+#+Automation
+
+* Markets
+- Forex
+- Stocks
+- Futures  
+- Crypto
+
+** Instruments
+Markets have instruments and instruments have data
+
+- Historic Data
+- Real Time Data
+
+* Investor
+
+** Portfolio
+Investors have a portfolio
+
+*** Accounts
+- Money (Balance, P&L, etc)
+- Trades
+
+*** Brokers
+Brokers execute in accounts.
+- Open Orders
+- Order Execution
+- Broker Events  
+
+* Data
+Data is used to
+** Research market/instrument behavior/characteristics
+- Market/instruments do X Y% of the time.
+- Average ATR, etc.
+** Ideas and thesis
+Hmm. I wonder how it would work if we did ....?
+** Indicators
+** Backtests
+** Validate Strategies
+** Used by scanners to find opportunities
+
+* Strategies
+Are used by investors to execute trades
+** Use indicators
+** Use Market research
+** Place orders (suggested)
+** Set stops
+** Backtested to keep or throw away
+
+* Accounts
+** maintain money (balance, P&L)
+** belong to a broker
+** used to execute trades
+** maintian open positions
+** maintain closed trades
+** produce journal entries
+** Maintain financial history
+
+* Brokers
+** Are used by investors to maintain accounts
+** Execute trades
+** Produce trade events
+** Margin calls
+
+
