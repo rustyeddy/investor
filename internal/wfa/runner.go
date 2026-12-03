@@ -128,10 +128,18 @@ func (p *Process) Run(ctx context.Context, s RunSpec) Run {
 	} else if r.Err == "" {
 		r.Err = perr.Error()
 	}
-	if p.Strategy.Stops != nil {
-		// The strategy must say which stop rules it ran, or the record cannot.
-		if r.Stops = reportedStops(r.Stderr); r.Stops == "" && r.Err == "" {
-			r.Err = "the strategy did not report its stop rules (no \"stops:\" line on stderr); it may predate them"
+	if st := p.Strategy.Stops; st != nil {
+		// The strategy must say it ran the requested stop rules, or the record
+		// cannot. The raw line and the RunID are kept either way.
+		r.Stops = reportedStops(r.Stderr)
+		var err error
+		if r.Stops == "" {
+			err = errors.New("the strategy did not report its stop rules (no \"stops:\" line on stderr); it may predate them")
+		} else {
+			err = st.checkReported(r.Stops, s.Params.Stop)
+		}
+		if err != nil && r.Err == "" {
+			r.Err = err.Error()
 		}
 	}
 	return r

@@ -83,13 +83,13 @@ experiment with the same grid, one variant at a time.
 | `trail` | `none`, `fixed` or `chandelier` | always |
 | `atr_period` | integer ≥ 1 | `stop_rule` `atr` or `trail` `chandelier` |
 | `atr_mult` | decimal > 0 | `stop_rule` `atr` |
-| `trail_dist` | price distance > 0, whole ticks of `strategy.tick` | `trail` `fixed` |
+| `trail_dist` | price distance > 0, whole ticks of `strategy.tick`, which is then required | `trail` `fixed` |
 | `chandelier_lookback` | integer ≥ 1 | `trail` `chandelier` |
 | `chandelier_mult` | decimal > 0 | `trail` `chandelier` |
 
-- Every key a rule uses must be written, and a key no rule uses is refused, so the
-  spec states exactly what ran. Unknown keys are refused. EMAX has no
-  `strategy.stops`.
+- Every key a rule uses must be written, and a key no rule uses is refused
+  whatever its value, `0`, `""` and `null` included, so the spec states exactly
+  what ran. Unknown keys are refused. EMAX has no `strategy.stops`.
 - With `stop_rule` `atr` the percent stop is unused, so `grid.stop` must have
   exactly one value. That value is passed but not a selected parameter, and the
   report says so. A trail starts from the percent stop, so its `stop` axis is
@@ -98,8 +98,11 @@ experiment with the same grid, one variant at a time.
   `-atr-period` and `-atr-mult` when used, then `-trail`, then `-trail-dist` or
   `-chandelier-lookback` and `-chandelier-mult`.
 - Each run records the rules MRV reports it ran with (its `stops: v1 ...` line on
-  stderr) as the run's `stops`. A run that reports none fails, since its record
-  could not say what ran: the MRV build must include strategies#19.
+  stderr) as the run's `stops`, and checks them against what was asked: version
+  `v1`, the same fields, and equal values, numbers compared by value, including
+  the run's grid `stop` as `stop-pct` under `stop_rule` `pct`. A run that reports
+  none, or other rules, fails (and so cannot be selected), keeping its line and
+  RunID for diagnosis. The MRV build must include strategies#19.
 - A spec without `strategy.stops` passes no stop flags and records exactly what it
   did before.
 - Trailing stops and amends need a Trader newer than v0.6.0 (trader#776). Trader

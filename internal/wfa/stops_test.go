@@ -199,3 +199,121 @@ func TestRollingNotesStopsAndHoldoutExposure(t *testing.T) {
 		t.Errorf("notes:\n%s", notes)
 	}
 }
+
+// loadStops writes a spec whose strategy.stops is the raw JSON and loads it.
+func loadStops(t *testing.T, tick, stops string) error {
+	t.Helper()
+	s := testMRVSpec()
+	s.Strategy.Tick = tick
+	data, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	var strat map[string]json.RawMessage
+	if err := json.Unmarshal(m["strategy"], &strat); err != nil {
+		t.Fatal(err)
+	}
+	strat["stops"] = json.RawMessage(stops)
+	if m["strategy"], err = json.Marshal(strat); err != nil {
+		t.Fatal(err)
+	}
+	if data, err = json.Marshal(m); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "spec.json")
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err = LoadSpec(path)
+	return err
+}
+
+// An unused key is refused whatever its value: zero, empty and null decode to
+// nothing, and would otherwise vanish from the record.
+func TestLoadSpecRefusesUnusedStopsKeysEvenZero(t *testing.T) {
+	for _, extra := range []string{
+		`"atr_period":0`, `"atr_period":null`, `"atr_mult":""`, `"atr_mult":null`,
+		`"trail_dist":""`, `"trail_dist":null`, `"chandelier_lookback":0`, `"chandelier_mult":null`,
+		`"ATR_Period":0`,
+	} {
+		err := loadStops(t, "0.00001", `{"stop_rule":"pct","trail":"none",`+extra+`}`)
+		if err == nil || !strings.Contains(err.Error(), "used only with") {
+			t.Errorf("%s: err %v", extra, err)
+		}
+	}
+	if err := loadStops(t, "0.00001", `{"stop_rule":"pct","trail":"none"}`); err != nil {
+		t.Errorf("pct/none: %v", err)
+	}
+	if err := loadStops(t, "0.00001", `{"stop_rule":"pct","trail":"chandelier","atr_period":14,"chandelier_lookback":22,"chandelier_mult":"3"}`); err != nil {
+		t.Errorf("chandelier: %v", err)
+	}
+}
+
+// A fixed trail is checked against the spec's tick, so the spec must give one.
+func TestFixedTrailNeedsTheTick(t *testing.T) {
+	for _, tick := range []string{"", "0", "x"} {
+		err := loadStops(t, tick, `{"stop_rule":"pct","trail":"fixed","trail_dist":"0.0015"}`)
+		if err == nil || !strings.Contains(err.Error(), "tick") {
+			t.Errorf("tick %q: err %v", tick, err)
+		}
+	}
+}
+
+func TestCheckReported(t *testing.T) {
+	ok := []struct {
+		st   Stops
+		stop string
+		line string
+	}{
+		{atrStops, "0.01", "v1 stop=atr atr-period=14 atr-mult=2 trail=none"},
+		{atrStops, "0.01", "v1 stop=atr atr-period=14 atr-mult=2.0 trail=none"}, // numbers by value
+		{fixedStops, "0.005", "v1 stop=pct stop-pct=0.005 trail=fixed trail-dist=0.0015"},
+		{chandelierStops, "0.01", "v1 stop=pct stop-pct=0.01 trail=chandelier atr-period=14 chandelier-lookback=22 chandelier-mult=3"},
+		{Stops{Rule: StopRuleATR, ATRPeriod: 10, ATRMult: "1.5", Trail: TrailChandelier, ChandelierLookback: 22, ChandelierMult: "3"}, "0.01",
+			"v1 stop=atr atr-period=10 atr-mult=1.5 trail=chandelier chandelier-lookback=22 chandelier-mult=3"},
+	}
+	for _, tc := range ok {
+		if err := tc.st.checkReported(tc.line, tc.stop); err != nil {
+			t.Errorf("%q: %v", tc.line, err)
+		}
+	}
+	for _, line := range []string{
+		"v1 stop=pct stop-pct=0.01 trail=none",                    // another rule
+		"v1 stop=atr atr-period=20 atr-mult=2 trail=none",         // another period
+		"v1 stop=atr atr-period=14 atr-mult=3 trail=none",         // another multiple
+		"v1 stop=atr atr-period=14 atr-mult=2 trail=fixed",        // another trail
+		"v1 stop=atr atr-period=14 atr-mult=2",                    // a field missing
+		"v1 stop=atr atr-period=14 atr-mult=2 trail=none extra=1", // a field more
+		"v1 stop=atr atr-period=14 atr-period=14 atr-mult=2 trail=none",
+		"v2 stop=atr atr-period=14 atr-mult=2 trail=none",
+		"stop=atr atr-period=14 atr-mult=2 trail=none",
+		"v1 stop=atr atr-period=1e1 atr-mult=2 trail=none",
+	} {
+		if err := atrStops.checkReported(line, "0.01"); err == nil {
+			t.Errorf("%q: no error", line)
+		}
+	}
+	// A pct run must report the grid stop it was given.
+	if err := fixedStops.checkReported("v1 stop=pct stop-pct=0.01 trail=fixed trail-dist=0.0015", "0.005"); err == nil {
+		t.Error("another percent stop: no error")
+	}
+}
+
+// A run that reports other stop rules than were asked for fails, and keeps its
+// line and RunID for diagnosis.
+func TestProcessFailsARunWithOtherStops(t *testing.T) {
+	st := withStops(atrStops).Strategy
+	st.Executable = fakeMRV(t, `stops: v1 stop=pct stop-pct=0.01 trail=none\n`)
+	p := &Process{Strategy: st, Instr: "EURUSD", Interval: "h1", Timeout: 5 * time.Second}
+	r := p.Run(context.Background(), RunSpec{Params: m20b, Window: Window{day(2010, 1, 1), day(2015, 1, 1)}})
+	if r.OK() || !strings.Contains(r.Err, "not the requested") {
+		t.Errorf("run %+v", r)
+	}
+	if r.Stops != "v1 stop=pct stop-pct=0.01 trail=none" || r.Outcome == nil || r.Outcome.RunID != "r-1" {
+		t.Errorf("kept stops %q, outcome %+v", r.Stops, r.Outcome)
+	}
+}
