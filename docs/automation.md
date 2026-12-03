@@ -6,20 +6,30 @@ This is the intended workflow from a research idea to a paper trial and back int
 flowchart TD
     A["Investor develops a hypothesis"] --> B["Trader backtests a strategy version"]
     B --> C["Investor reviews and archives the evidence"]
-    C --> D{"Evidence supports a paper trial?"}
+    C --> D{"Investor recommends a paper trial?"}
     D -->|Revise| A
-    D -->|Set aside| S["Keep findings for future research"]
+    D -->|Set aside| S["Investor keeps findings for future research"]
     D -->|Recommend| E{"Owner approves the paper trial?"}
     E -->|Defer| S
     E -->|Approve| F["Owner activates the version in Trader"]
     F --> G["Trader runs the strategy on current data"]
     G --> H{"Order passes Trader's risk checks?"}
-    H -->|Yes| I["Execute in simulation or at a paper broker"]
+    H -->|Yes| I["Trader simulates or paper broker executes"]
     H -->|No| J["Trader records the rejection"]
     I --> K["Investor journals and reviews outcomes"]
     J --> K
     K --> A
+
+    classDef investor fill:#DBEAFE,stroke:#2563EB,color:#0F172A,stroke-width:2px;
+    classDef trader fill:#CCFBF1,stroke:#0F766E,color:#0F172A,stroke-width:2px;
+    classDef owner fill:#FEF3C7,stroke:#B45309,color:#0F172A,stroke-width:2px;
+
+    class A,C,D,S,K investor;
+    class B,G,H,I,J trader;
+    class E,F owner;
 ```
+
+**Blue** — Investor research and review. **Teal** — Trader and paper broker. **Amber** — owner approval and activation.
 
 ## Who does what
 
