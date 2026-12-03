@@ -28,15 +28,18 @@ type RunSpec struct {
 // Run is the record of one launched backtest. A failure is data: Err and
 // ExitCode say what went wrong, and Outcome is nil unless the output parsed.
 type Run struct {
-	Phase    Phase     `json:"phase"`
-	Params   Params    `json:"params"`
-	Window   Window    `json:"window"`
-	ExitCode int       `json:"exit_code"`
-	Err      string    `json:"error,omitempty"`
-	Outcome  *Outcome  `json:"outcome,omitempty"`
-	Stdout   string    `json:"stdout,omitempty"`
-	Stderr   string    `json:"stderr,omitempty"`
-	Started  time.Time `json:"started"`
+	Phase    Phase    `json:"phase"`
+	Params   Params   `json:"params"`
+	Window   Window   `json:"window"`
+	ExitCode int      `json:"exit_code"`
+	Err      string   `json:"error,omitempty"`
+	Outcome  *Outcome `json:"outcome,omitempty"`
+	// Stops is the stop rules the strategy reported it ran with (MRV's
+	// "stops:" line on stderr), when the spec sets strategy.stops.
+	Stops   string    `json:"stops,omitempty"`
+	Stdout  string    `json:"stdout,omitempty"`
+	Stderr  string    `json:"stderr,omitempty"`
+	Started time.Time `json:"started"`
 }
 
 // OK reports whether the run completed and produced a summary.
@@ -78,6 +81,9 @@ func (p *Process) Args(s RunSpec) []string {
 	a = append(a, "-stop", s.Params.Stop)
 	if p.Strategy.Tick != "" {
 		a = append(a, "-tick", p.Strategy.Tick)
+	}
+	if p.Strategy.Stops != nil {
+		a = append(a, p.Strategy.Stops.args()...)
 	}
 	return a
 }
@@ -121,6 +127,20 @@ func (p *Process) Run(ctx context.Context, s RunSpec) Run {
 		r.Outcome = &o
 	} else if r.Err == "" {
 		r.Err = perr.Error()
+	}
+	if st := p.Strategy.Stops; st != nil {
+		// The strategy must say it ran the requested stop rules, or the record
+		// cannot. The raw line and the RunID are kept either way.
+		r.Stops = reportedStops(r.Stderr)
+		var err error
+		if r.Stops == "" {
+			err = errors.New("the strategy did not report its stop rules (no \"stops:\" line on stderr); it may predate them")
+		} else {
+			err = st.checkReported(r.Stops, s.Params.Stop)
+		}
+		if err != nil && r.Err == "" {
+			r.Err = err.Error()
+		}
 	}
 	return r
 }

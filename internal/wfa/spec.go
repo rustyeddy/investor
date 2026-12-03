@@ -130,6 +130,10 @@ type Strategy struct {
 	Executable string `json:"executable"`
 	Trader     string `json:"trader"` // Trader's strategy address, loopback.
 	Tick       string `json:"tick,omitempty"`
+	// Stops fixes MRV's stop and trail rules for every run; nil is MRV's
+	// default, the grid's percent stop that does not move, with no stop flags
+	// passed. EMAX has no such setting. See Stops.
+	Stops *Stops `json:"stops,omitempty"`
 }
 
 // TraderAPI is where Investor reads Trader's market data for the preflight.
@@ -166,6 +170,10 @@ type Spec struct {
 	TraderExecutable string `json:"trader_executable,omitempty"`
 	TraderRepo       string `json:"trader_repo,omitempty"`
 	StrategiesRepo   string `json:"strategies_repo,omitempty"`
+	// HoldoutExposure records each earlier look at data from the holdout that
+	// bears on this experiment, such as a smoke run, so the record says what was
+	// already seen. Every entry is repeated in the report's limitations.
+	HoldoutExposure []string `json:"holdout_exposure,omitempty"`
 }
 
 // Duration is a time.Duration written as a string such as "10m".
@@ -238,6 +246,9 @@ func (s Spec) Validate() error {
 		if s.Grid.mrvKeys() {
 			bad("grid: lookback and entry are MRV parameters, not EMAX's (short, long, stop)")
 		}
+		if s.Strategy.Stops != nil {
+			bad("strategy.stops is an MRV setting; EMAX has none")
+		}
 	case FamilyMRV:
 		if s.Grid.emaxKeys() {
 			bad("grid: short and long are EMAX parameters, not MRV's (lookback, entry, stop)")
@@ -250,6 +261,14 @@ func (s Spec) Validate() error {
 		for _, e := range s.Grid.Entry {
 			if !fraction(e) {
 				bad("grid entry %q must be a decimal fraction of the average, above 0 and below 1, with at most 8 decimal places", e)
+			}
+		}
+		if st := s.Strategy.Stops; st != nil {
+			errs = append(errs, st.validate(s.Strategy.Tick)...)
+			// An ATR stop does not use the percent stop: more than one value would
+			// run each candidate again, and selection could name an unused stop.
+			if st.Rule == StopRuleATR && len(s.Grid.Stop) != 1 {
+				bad("grid: with stop_rule %q the percent stop is unused, so grid stop must have exactly one value (it has %d)", StopRuleATR, len(s.Grid.Stop))
 			}
 		}
 	default:
@@ -284,6 +303,11 @@ func (s Spec) Validate() error {
 	}
 	if s.RunTimeout <= 0 {
 		bad("run_timeout is required")
+	}
+	for _, x := range s.HoldoutExposure {
+		if strings.TrimSpace(x) == "" {
+			bad("holdout_exposure entries must not be empty")
+		}
 	}
 	return errors.Join(errs...)
 }

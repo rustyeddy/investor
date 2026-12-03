@@ -103,6 +103,15 @@ func (e Experiment) Execute(ctx context.Context) (Report, error) {
 			"The Trader version is what the named executable prints, assumed to be the server that ran the backtests.",
 		},
 	}
+	if st := sp.Strategy.Stops; st != nil {
+		rep.Limitations = append(rep.Limitations, "Stops: "+st.String()+" for every run; each run records the rules MRV reported it ran with.")
+		if st.Rule == StopRuleATR {
+			rep.Limitations = append(rep.Limitations, "With stop_rule atr the grid's percent stop is passed but unused; it is not a selected parameter.")
+		}
+	}
+	for _, x := range sp.HoldoutExposure {
+		rep.Limitations = append(rep.Limitations, "Holdout already viewed: "+x)
+	}
 	if err := sp.Validate(); err != nil {
 		return rep, fmt.Errorf("spec: %w", err)
 	}

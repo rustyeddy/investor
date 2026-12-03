@@ -45,6 +45,9 @@ func (r Report) Summary() string {
 	fmt.Fprintf(&b, "WFA %s: %s\n", r.ID, r.Status)
 	fmt.Fprintf(&b, "%s %s  train [%s, %s)  test [%s, %s)\n", r.Spec.Instrument, r.Spec.Interval,
 		day(r.Spec.Train.From), day(r.Spec.Train.To), day(r.Spec.Test.From), day(r.Spec.Test.To))
+	if st := r.Spec.Strategy.Stops; st != nil {
+		fmt.Fprintf(&b, "stops %s\n", st)
+	}
 	for _, c := range r.Data {
 		fmt.Fprintf(&b, "data %-5s %d bars complete=%t fingerprint=%.12s %s\n", c.Phase, c.Bars, c.Complete, c.Fingerprint, c.Error)
 	}

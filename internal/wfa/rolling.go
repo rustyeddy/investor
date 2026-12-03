@@ -193,6 +193,12 @@ func (r Rolling) Execute(ctx context.Context) (RollingReport, []Report, error) {
 		"Each window is chosen from its own training window alone; no OOS result informs another window's choice.",
 		"Aggregates combine Trader-valued windows by the rules stated with them; no equity curves are spliced.",
 	}}
+	if st := r.Spec.Base.Strategy.Stops; st != nil {
+		rep.Notes = append(rep.Notes, "Stops: "+st.String()+" for every run of every window.")
+	}
+	for _, x := range r.Spec.Base.HoldoutExposure {
+		rep.Notes = append(rep.Notes, "Holdout already viewed: "+x)
+	}
 	if err := r.Spec.Validate(); err != nil {
 		return rep, nil, fmt.Errorf("rolling spec: %w", err)
 	}
