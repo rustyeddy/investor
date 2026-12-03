@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rustyeddy/investor/internal/ledger"
 	"github.com/rustyeddy/investor/internal/portfolio"
 )
 
@@ -101,6 +102,32 @@ func newPortfolioCommand(stdout io.Writer) *cobra.Command {
 			return json.NewEncoder(stdout).Encode(curve)
 		}),
 	}
+	var ledgerJSON bool
+	ledgerCmd := &cobra.Command{
+		Use:   "ledger <experiment-id> [run-id...]",
+		Short: "Assemble a run's trades from its verified fills and reconcile them with Trader",
+		Long: "Pairs each run's recorded open and close fills into trades, with exit cause, hold time, realized\n" +
+			"P&L and spread cost where recorded, keeps open positions separate, and reconciles the trades with\n" +
+			"Trader's result. Prints a summary, or the versioned ledger with --json. Exits non-zero when any run\n" +
+			"is not assembled or does not reconcile. See docs/portfolio.md#trade-ledger.",
+		Args: cobra.MinimumNArgs(1),
+		RunE: withRepo(func(repo *portfolio.Repo, args []string) error {
+			l, err := ledger.Build(repo, args[0], args[1:]...)
+			if err != nil {
+				return err
+			}
+			if ledgerJSON {
+				err = encode(l)
+			} else {
+				err = ledger.WriteSummary(stdout, l)
+			}
+			if err != nil {
+				return err
+			}
+			return ledger.Verdict(l)
+		}),
+	}
+	ledgerCmd.Flags().BoolVar(&ledgerJSON, "json", false, "print the versioned ledger as JSON")
 	var packagePath string
 	archive := &cobra.Command{
 		Use:   "archive <worktree> <report.json>",
@@ -124,7 +151,7 @@ func newPortfolioCommand(stdout io.Writer) *cobra.Command {
 		},
 	}
 	archive.Flags().StringVar(&packagePath, "path", "", "new package: backtests/<strategy>/<INSTRUMENT>/<Interval>/<experiment>/<run>")
-	cmd.AddCommand(list, summary, cat, reconcile, archive)
+	cmd.AddCommand(list, summary, cat, reconcile, ledgerCmd, archive)
 	return cmd
 }
 

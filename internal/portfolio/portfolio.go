@@ -110,6 +110,7 @@ type Run struct {
 	Detail         string       `json:"detail,omitempty"`
 	Phase          wfa.Phase    `json:"phase"`
 	Params         wfa.Params   `json:"params"`
+	Window         wfa.Window   `json:"window"`
 	ReportedStatus string       `json:"reported_status"`
 	Reported       *wfa.Summary `json:"reported_summary,omitempty"`
 	Record         *Record      `json:"record,omitempty"`
@@ -245,7 +246,22 @@ func (r *Repo) OpenArtifact(id, runID, name string) (io.ReadCloser, error) {
 	if !slices.Contains(Artifacts, name) {
 		return nil, fmt.Errorf("portfolio: %q is not a run artifact (want one of %s)", name, strings.Join(Artifacts, ", "))
 	}
-	e, run, err := r.Run(id, runID)
+	e, err := r.Experiment(id)
+	if err != nil {
+		return nil, err
+	}
+	return r.OpenRunArtifact(e, runID, name)
+}
+
+// OpenRunArtifact is OpenArtifact for an experiment already loaded by List or
+// Experiment, so reading several runs checks the repository once. The file is
+// still hashed against the package's checksums when it is opened.
+func (r *Repo) OpenRunArtifact(e Experiment, runID, name string) (io.ReadCloser, error) {
+	if !slices.Contains(Artifacts, name) {
+		return nil, fmt.Errorf("portfolio: %q is not a run artifact (want one of %s)", name, strings.Join(Artifacts, ", "))
+	}
+	id := e.ID
+	run, err := e.run(runID)
 	if err != nil {
 		return nil, err
 	}
@@ -347,7 +363,7 @@ func (r *Repo) load(dir string) Experiment {
 		if mr.Outcome == nil || mr.Outcome.RunID == "" {
 			// The attempt ended before Trader assigned a RunID: it stays in the
 			// count, so the experiment's evidence can never read complete.
-			run := Run{Phase: mr.Phase, Params: mr.Params, Evidence: Missing, Detail: "no RunID: " + orNone(mr.Err)}
+			run := Run{Phase: mr.Phase, Params: mr.Params, Window: mr.Window, Evidence: Missing, Detail: "no RunID: " + orNone(mr.Err)}
 			if mr.Outcome != nil {
 				run.ReportedStatus, run.Reported = mr.Outcome.Status, mr.Outcome.Summary
 				if mr.Err == "" && mr.Outcome.Error != "" {
@@ -367,7 +383,7 @@ func (r *Repo) load(dir string) Experiment {
 			continue
 		}
 		seen[id] = true
-		run := Run{RunID: id, Phase: mr.Phase, Params: mr.Params, ReportedStatus: mr.Outcome.Status, Reported: mr.Outcome.Summary}
+		run := Run{RunID: id, Phase: mr.Phase, Params: mr.Params, Window: mr.Window, ReportedStatus: mr.Outcome.Status, Reported: mr.Outcome.Summary}
 		e.Runs = append(e.Runs, r.checkRun(&e, run, checked))
 	}
 
