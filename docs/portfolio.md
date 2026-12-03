@@ -168,7 +168,7 @@ package is not complete. `archive` refuses to run while `.old` exists.
 
 ## Reading the repository
 
-`list`, `summary`, `cat` and `reconcile` never write. `--root` (or
+`list`, `summary`, `cat`, `reconcile` and `ledger` never write. `--root` (or
 `INVESTOR_PORTFOLIO_ROOT`, default `/srv/portfolio`) points at the checkout or a
 worktree. Every file is opened through a root that cannot escape it, must be a
 regular file, and is hashed against `checksums.sha256` before it is used.
@@ -178,7 +178,64 @@ investor portfolio list                                    # experiments, eviden
 investor portfolio summary <experiment-id> [run-id]        # JSON, with each file's state
 investor portfolio cat <experiment-id> <run-id> run.json   # one verified Trader file
 investor portfolio reconcile <experiment-id> <run-id>      # account journal against the recorded summary
+investor portfolio ledger <experiment-id> [run-id...]      # trades from the fills, reconciled with Trader (--json)
 ```
 
 `cat` and `reconcile` refuse a file that is missing, unlisted or changed, and
 refuse every file of a package whose manifest does not verify.
+
+## Trade ledger
+
+`investor portfolio ledger` turns the archived runs of one experiment package into
+trades, offline and without Trader. It reads each run's verified `run.json` and
+`events.jsonl` through the same checks as `cat`, keeps every run separate with its
+phase, parameters and window, and prints a summary per run, or with `--json` the
+ledger itself (`ledger_version` 1, from `internal/ledger`). It exits non-zero
+unless every run was assembled and reconciles.
+
+**Trades.** Only filled orders count. Each `close` fill is paired with the `open`
+fill it closed:
+
+- by the `open_order` the fill records (pairing `open_order`); or
+- in older journals that do not record it, with the only position open on the
+  instrument, which is flagged on the trade (pairing `instrument`). With more than
+  one open position the close is ambiguous: it is reported and not paired.
+
+Several closes of one position are a partial exit each, and the trade ends when
+the units are all closed (exit cause `mixed` when the closes' causes differ).
+Positions still open at the end are listed separately, with any partial exits.
+Applied `amend` fills move a stop and are skipped. Any other fill (`add`,
+`reduce`), a fill without its order id, instrument or time, a close that names
+an unknown open, contradicts its side or exceeds the units still open, an
+unparseable line and an out-of-order line are **issues**: the ledger never
+guesses a fill.
+
+**Each trade** has the RunID's fills (seq, order, id, time, units, price, price
+basis and spread when recorded), side, exit cause, hold time in simulated
+seconds, and:
+
+- **Realized P&L**: Trader's, when the close records it in the account currency
+  (`pnl_source` `trader`, converted instruments); otherwise from the fills, when
+  the instrument is quoted in the account currency (`fills`), in Trader's
+  operation order: the price distance × units, rounded once, signed by side and
+  direction. Otherwise it is unknown, which is an issue.
+- **Spread cost**: half the recorded spread × units over every fill, in the quote
+  currency, an estimate against the mid price. It is left out, and the trade
+  flagged, when any fill has no spread (journals before Trader #761). The
+  summary totals it per quote currency and converts nothing. Trader records no
+  commission or financing for these runs.
+
+A quote currency the run's settings do not record (older runs) is read from a
+six-letter pair's name and noted on the run. Notes do not fail a run.
+
+**Reconciliation** compares the ledger with Trader's result in `run.json`: closed
+trades (one per close fill), realized P&L, wins, losses, break-even, and the open
+positions. Each of those figures must be in the result (only `open` may be
+`null`): a missing one is not read as zero, and the run is not assembled. A run
+reconciles when every check matches and it has no issues.
+
+A package whose evidence is `invalid` has no runs assembled, and its problems,
+including each changed run file, are listed. A run without a RunID, a verified
+`run.json` or its journal is listed as not assembled, with the reason. Reference
+cases: WFA-02 EUR/USD `run1` and the AUD/USD H1 baseline and fixed-trail windows
+all assemble and reconcile in every run.

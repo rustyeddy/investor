@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rustyeddy/investor/internal/ledger"
 	"github.com/rustyeddy/investor/internal/portfolio"
 )
 
@@ -103,5 +104,23 @@ func TestPrintArchive(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "events.jsonl") {
 		t.Fatal("a file that was already archived is not listed as copied")
+	}
+}
+
+func TestPortfolioLedger(t *testing.T) {
+	out, err := portfolioCmd(t, "ledger", wfa01, wfa01OOS)
+	if err != nil || !strings.Contains(out, "1004.69216 USD") || !strings.Contains(out, "1 of 1 runs assembled; 1 of them reconcile") {
+		t.Fatalf("ledger = %v:\n%s", err, out)
+	}
+	out, err = portfolioCmd(t, "ledger", "--json", wfa01, wfa01OOS)
+	var l ledger.Ledger
+	if err != nil || json.Unmarshal([]byte(out), &l) != nil || l.Version != ledger.Version || len(l.Runs) != 1 ||
+		!l.Runs[0].Reconciled || len(l.Runs[0].Trades) != 172 {
+		t.Fatalf("ledger --json = %v:\n%.400s", err, out)
+	}
+	// The other eight runs are not archived, so the whole experiment fails.
+	if out, err = portfolioCmd(t, "ledger", wfa01); err == nil || !strings.Contains(err.Error(), "8 of 9 runs") ||
+		!strings.Contains(out, "not assembled") {
+		t.Fatalf("ledger of a partial experiment = %v:\n%s", err, out)
 	}
 }
