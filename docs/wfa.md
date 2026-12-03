@@ -65,6 +65,53 @@ and each configuration names its own parameters (`{"lookback": 20, "entry":
 "0.002", "stop": "0.01"}`). `examples/wfa-mrv-eurusd.json` is an example MRV spec,
 not a registered experiment.
 
+**MRV stop rules.** By default MRV's stop is the grid's `stop` fraction of the
+entry, and it does not move. An MRV spec may fix other stop rules (strategies#18)
+with `strategy.stops`, which applies to every run of the experiment. It is a
+setting, not a grid axis: a stop variant is compared with a baseline as its own
+experiment with the same grid, one variant at a time.
+
+```json
+"strategy": {"family": "mrv", "executable": "...", "trader": "127.0.0.1:9100", "tick": "0.00001",
+             "stops": {"stop_rule": "pct", "atr_period": 14, "trail": "chandelier",
+                       "chandelier_lookback": 22, "chandelier_mult": "3"}}
+```
+
+| Key | Values | Used with |
+|---|---|---|
+| `stop_rule` | `pct` (the grid's `stop`) or `atr` | always |
+| `trail` | `none`, `fixed` or `chandelier` | always |
+| `atr_period` | integer ≥ 1 | `stop_rule` `atr` or `trail` `chandelier` |
+| `atr_mult` | decimal > 0 | `stop_rule` `atr` |
+| `trail_dist` | price distance > 0, whole ticks of `strategy.tick` | `trail` `fixed` |
+| `chandelier_lookback` | integer ≥ 1 | `trail` `chandelier` |
+| `chandelier_mult` | decimal > 0 | `trail` `chandelier` |
+
+- Every key a rule uses must be written, and a key no rule uses is refused, so the
+  spec states exactly what ran. Unknown keys are refused. EMAX has no
+  `strategy.stops`.
+- With `stop_rule` `atr` the percent stop is unused, so `grid.stop` must have
+  exactly one value. That value is passed but not a selected parameter, and the
+  report says so. A trail starts from the percent stop, so its `stop` axis is
+  unrestricted.
+- Investor passes the settings as MRV's flags after `-tick`: `-stop-rule`, then
+  `-atr-period` and `-atr-mult` when used, then `-trail`, then `-trail-dist` or
+  `-chandelier-lookback` and `-chandelier-mult`.
+- Each run records the rules MRV reports it ran with (its `stops: v1 ...` line on
+  stderr) as the run's `stops`. A run that reports none fails, since its record
+  could not say what ran: the MRV build must include strategies#19.
+- A spec without `strategy.stops` passes no stop flags and records exactly what it
+  did before.
+- Trailing stops and amends need a Trader newer than v0.6.0 (trader#776). Trader
+  still sizes every position from the initial stop and places, moves and executes
+  every stop.
+
+**Holdout exposure.** `holdout_exposure` lists, in words, each earlier look at
+holdout data that bears on the experiment, such as a smoke run of the same rules.
+Each entry is repeated in the report's limitations (and a rolling report's
+notes) as "Holdout already viewed: ...". It does not change what runs, and an
+empty entry is refused.
+
 ## Selection
 
 Score is `net_return = (equity - initial balance) / initial balance`, from Trader's
