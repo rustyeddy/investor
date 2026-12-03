@@ -26,8 +26,8 @@ flowchart TD
 | Owner | Responsibility |
 | --- | --- |
 | Investor | Uses market data, indicators, and scanners to find opportunities. Develops hypotheses, requests tests, reviews evidence, and recommends whether to start or end a paper trial. |
-| Strategies | Defines versioned rules for entries, stops, and exits. Trader runs those rules in backtests and approved paper trials. |
-| Trader and paper broker | Trader supplies historical and current market data, runs backtests, and applies sizing and risk rules. Trader simulates execution or sends approved orders to the paper broker. Trader tracks account balance, P&L, positions, trades, and broker events such as margin calls. |
+| Strategies repository | Defines versioned rules for entries, stops, and exits. Trader runs those rules in backtests and approved paper trials. |
+| Trader and paper broker | Trader supplies historical and current market data, runs backtests, and applies sizing and risk rules. Trader simulates execution or sends approved orders to the paper broker. Trader tracks account balance, P&L, positions, trades, and margin, and broker events such as margin calls. |
 | Portfolio repository | Holds the finalized backtest and walk-forward evidence for later review. |
 | Owner | Approves and activates a specific strategy version on a paper account. Trader handles individual orders automatically. |
 
