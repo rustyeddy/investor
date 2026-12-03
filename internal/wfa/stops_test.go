@@ -271,6 +271,9 @@ func TestCheckReported(t *testing.T) {
 	}{
 		{atrStops, "0.01", "v1 stop=atr atr-period=14 atr-mult=2 trail=none"},
 		{atrStops, "0.01", "v1 stop=atr atr-period=14 atr-mult=2.0 trail=none"}, // numbers by value
+		// A leading plus is a valid decimal (Trader's grammar), in the spec or the report.
+		{Stops{Rule: StopRuleATR, ATRPeriod: 14, ATRMult: "+2.0", Trail: TrailNone}, "0.01", "v1 stop=atr atr-period=14 atr-mult=2 trail=none"},
+		{Stops{Rule: StopRulePct, Trail: TrailFixed, TrailDist: "+0.0015"}, "+0.005", "v1 stop=pct stop-pct=0.005 trail=fixed trail-dist=0.0015"},
 		{fixedStops, "0.005", "v1 stop=pct stop-pct=0.005 trail=fixed trail-dist=0.0015"},
 		{chandelierStops, "0.01", "v1 stop=pct stop-pct=0.01 trail=chandelier atr-period=14 chandelier-lookback=22 chandelier-mult=3"},
 		{Stops{Rule: StopRuleATR, ATRPeriod: 10, ATRMult: "1.5", Trail: TrailChandelier, ChandelierLookback: 22, ChandelierMult: "3"}, "0.01",
@@ -315,5 +318,20 @@ func TestProcessFailsARunWithOtherStops(t *testing.T) {
 	}
 	if r.Stops != "v1 stop=pct stop-pct=0.01 trail=none" || r.Outcome == nil || r.Outcome.RunID != "r-1" {
 		t.Errorf("kept stops %q, outcome %+v", r.Stops, r.Outcome)
+	}
+}
+
+// A spec value with a leading plus validates, and MRV's normalized report of it
+// matches: the run is not thrown out.
+func TestProcessAcceptsASignedSpecValue(t *testing.T) {
+	spec := withStops(Stops{Rule: StopRuleATR, ATRPeriod: 14, ATRMult: "+2.0", Trail: TrailNone})
+	if err := spec.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	st := spec.Strategy
+	st.Executable = fakeMRV(t, `stops: v1 stop=atr atr-period=14 atr-mult=2 trail=none\n`)
+	p := &Process{Strategy: st, Instr: "EURUSD", Interval: "h1", Timeout: 5 * time.Second}
+	if r := p.Run(context.Background(), RunSpec{Params: m20b, Window: Window{day(2010, 1, 1), day(2015, 1, 1)}}); !r.OK() {
+		t.Errorf("run %+v", r)
 	}
 }

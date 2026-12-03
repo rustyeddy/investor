@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/rustyeddy/trader/num"
@@ -238,22 +236,14 @@ func (s Stops) checkReported(line, stop string) error {
 	return nil
 }
 
-// equalValue compares two reported values: as numbers when both are decimals,
-// otherwise as text.
+// equalValue compares two reported values: as numbers when both are decimals in
+// Trader's exact grammar (num.ParseRate: a leading sign allowed, no exponents),
+// so "+2.0" and "2" agree; otherwise as text.
 func equalValue(a, b string) bool {
-	x, okx := new(big.Rat).SetString(a)
-	y, oky := new(big.Rat).SetString(b)
-	if okx && oky && decimalText(a) && decimalText(b) {
+	x, errx := num.ParseRate(a)
+	y, erry := num.ParseRate(b)
+	if errx == nil && erry == nil {
 		return x.Cmp(y) == 0
 	}
 	return a == b
-}
-
-// decimalText reports whether v is plain decimal digits with at most one point.
-func decimalText(v string) bool {
-	if v == "" || strings.Trim(v, "0123456789.") != "" || strings.Count(v, ".") > 1 {
-		return false
-	}
-	_, err := strconv.ParseFloat(v, 64)
-	return err == nil
 }

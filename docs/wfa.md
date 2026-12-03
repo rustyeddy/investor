@@ -99,7 +99,8 @@ experiment with the same grid, one variant at a time.
   `-chandelier-lookback` and `-chandelier-mult`.
 - Each run records the rules MRV reports it ran with (its `stops: v1 ...` line on
   stderr) as the run's `stops`, and checks them against what was asked: version
-  `v1`, the same fields, and equal values, numbers compared by value, including
+  `v1`, the same fields, and equal values, numbers compared by value with
+  Trader's decimal parser (so `+2.0` and `2` agree), including
   the run's grid `stop` as `stop-pct` under `stop_rule` `pct`. A run that reports
   none, or other rules, fails (and so cannot be selected), keeping its line and
   RunID for diagnosis. The MRV build must include strategies#19.
