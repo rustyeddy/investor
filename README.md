@@ -4,7 +4,7 @@ Investor is the Go orchestration layer for an AI-assisted trading research firm.
 
 The journal is central: hypotheses, market observations, opportunities (including rejections), paper orders, decisions, and outcomes must be traceable to their evidence. Without durable records, we cannot tell whether a trading idea works.
 
-The current implementation is **dry-run only**. It validates definitions and exercises agent handoffs; it does not call LLMs by default, analyze markets, or place trades. `investor bars` and `investor snapshot` read completed bars from Trader's REST API ([market data](docs/trader-marketdata.md)). `investor portfolio` reads archived experiments and their Trader runs from the Portfolio repository, verifying each file's checksum, archives finished runs into an experiment's Git worktree, and assembles a run's trades from its recorded fills, reconciled with Trader ([Portfolio](docs/portfolio.md), [trade ledger](docs/portfolio.md#trade-ledger)).
+The current implementation is **dry-run only**. It validates definitions and exercises agent handoffs; it does not call LLMs by default, analyze markets, or place trades. `investor bars` and `investor snapshot` read completed bars from Trader's REST API ([market data](docs/trader-marketdata.md)). `investor portfolio` reads archived experiments and their Trader runs from the Portfolio repository, verifying each file's checksum, archives finished runs into an experiment's Git worktree, assembles a run's trades from its recorded fills, reconciled with Trader, and measures when its wins and losses clustered ([Portfolio](docs/portfolio.md), [trade ledger](docs/portfolio.md#trade-ledger), [clustering](docs/portfolio.md#win-and-loss-clustering)).
 
 ## Development phases
 

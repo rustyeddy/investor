@@ -124,3 +124,24 @@ func TestPortfolioLedger(t *testing.T) {
 		t.Fatalf("ledger of a partial experiment = %v:\n%s", err, out)
 	}
 }
+
+func TestPortfolioClusters(t *testing.T) {
+	out, err := portfolioCmd(t, "clusters", "--seed", "3", "--shuffles", "50", wfa01)
+	if err != nil || !strings.Contains(out, "seed 3, 50 shuffles") || !strings.Contains(out, "172 trades: 52 wins, 119 losses, 1 scratches") ||
+		!strings.Contains(out, "equity drawdown: unavailable") {
+		t.Fatalf("clusters = %v:\n%s", err, out)
+	}
+	out, err = portfolioCmd(t, "clusters", "--json", "--shuffles", "0", wfa01)
+	var c ledger.Clusters
+	if err != nil || json.Unmarshal([]byte(out), &c) != nil || c.Version != ledger.ClusterVersion || c.Seed != ledger.DefaultSeed ||
+		len(c.Runs) != 1 || c.Runs[0].Shuffle != nil || c.Runs[0].RunID != wfa01OOS {
+		t.Fatalf("clusters --json = %v:\n%.400s", err, out)
+	}
+	// A training run has no account journal or run.json in the fixture: not analysed.
+	if _, err := portfolioCmd(t, "clusters", wfa01, "run_01M8600D2S5GXVTPTXP5G89AYC"); err == nil || !strings.Contains(err.Error(), "not analysed") {
+		t.Fatalf("clusters of an unarchived run: %v", err)
+	}
+	if _, err := portfolioCmd(t, "clusters", "--shuffles", "-1", wfa01); err == nil {
+		t.Fatal("negative shuffles were accepted")
+	}
+}
