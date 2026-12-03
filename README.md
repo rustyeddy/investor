@@ -6,6 +6,8 @@ The journal is central: hypotheses, market observations, opportunities (includin
 
 The current implementation is **dry-run only**. It validates definitions and exercises agent handoffs; it does not call LLMs by default, analyze markets, or place trades. `investor bars` and `investor snapshot` read completed bars from Trader's REST API ([market data](docs/trader-marketdata.md)). `investor portfolio` reads archived experiments and their Trader runs from the Portfolio repository, verifying each file's checksum, archives finished runs into an experiment's Git worktree, assembles a run's trades from its recorded fills, reconciled with Trader, measures when its wins and losses clustered, compares a variant's out-of-sample runs with a baseline's, window by window, measures each trade's path between entry and exit against the run's verified bars, and groups trades by the conditions known at entry ([Portfolio](docs/portfolio.md), [trade ledger](docs/portfolio.md#trade-ledger), [clustering](docs/portfolio.md#win-and-loss-clustering), [run comparison](docs/portfolio.md#run-comparison), [trade paths](docs/portfolio.md#trade-paths), [entry conditions](docs/portfolio.md#entry-conditions)).
 
+The planned [Backtest Diagnostics tools](docs/backtest-diagnostics.md) use archived runs to investigate trade outcomes and compare experiments.
+
 ## Development phases
 
 1. **Foundation:** define roles, policy, skills (`skills/<name>/SKILL.md`), workflow contracts, and journal records.
