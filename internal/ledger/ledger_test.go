@@ -426,3 +426,35 @@ func TestSummaryReportsSpreadCostPerQuoteCurrency(t *testing.T) {
 		}
 	}
 }
+
+// A result missing a figure reconciliation needs is missing evidence, not zero.
+func TestResultWithoutItsFiguresIsNotReconciled(t *testing.T) {
+	full := map[string]any{}
+	if err := json.Unmarshal(usdResult(0, 0, 0, 0, "0", ""), &full); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range resultFields {
+		for _, value := range []any{nil, "absent"} {
+			res := map[string]any{}
+			for k, v := range full {
+				res[k] = v
+			}
+			if value == "absent" {
+				delete(res, field)
+			} else {
+				res[field] = nil
+			}
+			raw, _ := json.Marshal(res)
+			r := Assemble(journal(), raw)
+			if field == "open" && value == nil {
+				if !r.Reconciled {
+					t.Fatalf("open: null is no open positions: %+v", r)
+				}
+				continue
+			}
+			if r.Assembled || r.Reconciled || len(r.Issues) != 1 || !strings.Contains(r.Issues[0], "lacks "+field) {
+				t.Fatalf("%s %v: run = %+v", field, value, r)
+			}
+		}
+	}
+}

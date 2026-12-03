@@ -230,7 +230,9 @@ six-letter pair's name and noted on the run. Notes do not fail a run.
 
 **Reconciliation** compares the ledger with Trader's result in `run.json`: closed
 trades (one per close fill), realized P&L, wins, losses, break-even, and the open
-positions. A run reconciles when every check matches and it has no issues.
+positions. Each of those figures must be in the result (only `open` may be
+`null`): a missing one is not read as zero, and the run is not assembled. A run
+reconciles when every check matches and it has no issues.
 
 A package whose evidence is `invalid` has no runs assembled, and its problems,
 including each changed run file, are listed. A run without a RunID, a verified

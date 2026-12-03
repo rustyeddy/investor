@@ -236,7 +236,7 @@ func fileState(pr portfolio.Run, name string) string {
 // result is the part of Trader's run result the ledger reconciles against.
 type result struct {
 	wfa.Summary
-	BreakEven *int `json:"break_even"`
+	BreakEven int `json:"break_even"`
 	Open      []struct {
 		Instrument string `json:"instrument"`
 		Direction  string `json:"direction"`
@@ -249,6 +249,28 @@ type result struct {
 			QuoteCurrency string `json:"quote_currency"`
 		} `json:"instruments"`
 	} `json:"settings"`
+}
+
+// resultFields are the result fields reconciliation needs. Trader writes every
+// one of them; only open may be null, for no open positions.
+var resultFields = []string{"initial_balance", "trades", "wins", "losses", "break_even", "realized", "open"}
+
+// missingResultFields names the fields of a run's result that are absent, or
+// null where null is not an empty value, so a decoded zero is never taken as
+// Trader's figure.
+func missingResultFields(raw json.RawMessage) []string {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return []string{"an object"}
+	}
+	var missing []string
+	for _, k := range resultFields {
+		v, ok := fields[k]
+		if !ok || (k != "open" && string(v) == "null") {
+			missing = append(missing, k)
+		}
+	}
+	return missing
 }
 
 // line is one line of Trader's events journal; fields the ledger does not use
@@ -306,6 +328,10 @@ func Assemble(events io.Reader, resultJSON json.RawMessage) Run {
 	a.half, _ = num.ParseRate("0.5")
 	if err := json.Unmarshal(resultJSON, &a.res); err != nil || len(resultJSON) == 0 {
 		a.issue("run.json has no readable result: %v", err)
+		return a.finish(false)
+	}
+	if missing := missingResultFields(resultJSON); len(missing) > 0 {
+		a.issue("run.json result lacks %s: nothing to reconcile with", strings.Join(missing, ", "))
 		return a.finish(false)
 	}
 	cur, err := num.ParseCurrency(a.res.InitialBalance.Currency)
@@ -639,9 +665,7 @@ func (a *assembler) finish(read bool) Run {
 	add("realized P&L", want, realized)
 	add("wins", fmt.Sprint(a.res.Wins), fmt.Sprint(a.wins))
 	add("losses", fmt.Sprint(a.res.Losses), fmt.Sprint(a.losses))
-	if a.res.BreakEven != nil {
-		add("break even", fmt.Sprint(*a.res.BreakEven), fmt.Sprint(a.even))
-	}
+	add("break even", fmt.Sprint(a.res.BreakEven), fmt.Sprint(a.even))
 	var traderOpen, ledgerOpen []string
 	for _, p := range a.res.Open {
 		u, _ := num.ParseQuantity(p.Units)
