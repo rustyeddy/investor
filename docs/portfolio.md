@@ -357,3 +357,67 @@ Reference case: the AUD/USD H1 baseline and the fixed 10-pip trail
 (`investor portfolio compare mrv-audusd-h1-roll1 mrv-audusd-h1-stops-fixed`) align
 in all four windows, 2015 to 2018, all `verified`, with only design and
 provenance differences.
+
+## Trade paths
+
+`investor portfolio paths <experiment-id> [run-id...]` measures what each trade
+did between its actual entry and exit. By default it takes the experiment's
+out-of-sample runs (every attempt, as `clusters` does). It prints a summary per
+run, or with `--json` the result (`paths_version` 1), and exits non-zero unless
+every run is measured. It never writes and never simulates: any alternative stop
+or exit is a new backtest in Trader.
+
+**Bars and their identity.** Bars come from Trader's REST API (`--trader`, or the
+experiment spec's `trader_api`), read with the request the data preflight made:
+the run's window, `as_of` its end, strict coverage. Their fingerprint must equal
+the one the run's data check recorded in `experiment.json` for that phase and
+exact window; a run without such a check, or whose bars now fingerprint
+differently, is not measured. The output records the source, window, `as_of`, bar
+count, both fingerprints, coverage and gaps. Only runs whose ledger reconciles are
+measured.
+
+**Conventions** (also in the output, `path_basis` and `bar_basis`):
+
+- Prices are on the side the position exits on: bid for a long, ask for a short.
+  Excursions are measured from the actual entry fill, so the entry spread counts
+  against the trade.
+- Distances are price per unit, never negative. Money is the distance × the
+  entry units, in the instrument's quote currency (from the run's settings, or
+  read from the pair's name and noted for older runs).
+- A bar is stamped with its opening time and covers `[time, available_at)`. A
+  fill stamped with a bar's time at that bar's open, on its side, is `open`. Any
+  other fill is `inside` the bar. In the archived runs, entries and strategy
+  closes fill at an open, and stops fill inside a bar at the stop price (or at an
+  open when the market gaps through it).
+- **MFE** and **MAE** are the best and worst excursion over the bars held whole
+  (from the entry bar, through the bar before the exit) and every fill price. A
+  bar held only in part (an entry or exit inside it) cannot be resolved by OHLC:
+  what it did before and after the fill is unknown. So its open counts when it
+  was held at the open, and its range widens `mfe_bound` and `mae_bound` (which
+  are only present then). A bound can include prices after the exit.
+- **Captured** is the exit's distance in the trade's favour (negative for a
+  loss), against the units-weighted mean exit price for partial exits (flagged;
+  their money uses the entry units). **Giveback** is MFE − captured: how much of
+  the best excursion the exit did not keep, including the loss for a losing
+  trade.
+- **Hold** is from the entry fill to the last exit fill, in seconds, with the
+  number of bars held whole.
+
+**Flags.** A fill with no bar at its time leaves the trade not measured. An entry
+or exit inside its bar, entry and exit in one bar, partial exits, a fill outside
+its bar's range on the exit side, and a gap in the bars during the hold are
+flagged. A closure gap is the market being shut; any other gap means excursions
+may be understated. Positions still open at the end are kept apart, measured to
+the last bar, with no exit, captured or giveback.
+
+**Groups.** Each run's measured closed trades are summarised by outcome (win,
+loss, scratch) and by exit cause: trade count, mean and median MFE, MAE and
+giveback, mean hold in hours, and how many are bounded rather than exact. Runs
+are windows, so comparing a baseline and a variant window by window means
+setting their runs' groups side by side; the RunIDs, sample counts and data
+identity are in each run's output.
+
+Reference case: the AUD/USD H1 baseline and fixed-trail test windows, 2015 to
+2018, are all measured with their bars' fingerprints matching their data checks.
+The fixed trail's winners give back about 0.0010 on average, its 10-pip trail
+distance.

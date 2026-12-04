@@ -194,30 +194,9 @@ func BuildClusters(repo *portfolio.Repo, id string, opts ClusterOptions, runIDs 
 	if err != nil {
 		return Clusters{}, err
 	}
-	// By default every out-of-sample attempt is analysed, including one that
-	// ended before Trader assigned a RunID: it is reported as not analysed, so
-	// the verdict fails rather than the attempt being left out.
-	var unassigned []portfolio.Run
-	if len(runIDs) == 0 {
-		for _, r := range e.Runs {
-			switch {
-			case r.Phase != wfa.PhaseTest:
-			case r.RunID == "":
-				unassigned = append(unassigned, r)
-			default:
-				runIDs = append(runIDs, r.RunID)
-			}
-		}
-		if len(runIDs) == 0 && len(unassigned) == 0 {
-			return Clusters{}, fmt.Errorf("ledger: experiment %q has no out-of-sample run", e.ID)
-		}
-	}
-	l, err := build(repo, e, runIDs)
+	l, err := buildSelected(repo, e, runIDs)
 	if err != nil {
 		return Clusters{}, err
-	}
-	if len(runIDs) == 0 {
-		l.Runs = []Run{} // build reads every run when none is named
 	}
 	c := Clusters{Version: ClusterVersion, LedgerVersion: l.Version, Experiment: l.Experiment, Package: l.Package,
 		Instrument: l.Instrument, Interval: l.Interval, Evidence: l.Evidence, Order: Order, WeekBoundary: WeekBoundary,
@@ -229,9 +208,6 @@ func BuildClusters(repo *portfolio.Repo, id string, opts ClusterOptions, runIDs 
 			curve, cerr = repo.ReconcileRun(e, run.RunID)
 		}
 		c.Runs = append(c.Runs, Cluster(run, curve, cerr, opts))
-	}
-	for _, pr := range unassigned {
-		c.Runs = append(c.Runs, Cluster(buildRun(repo, e, pr), nil, nil, opts))
 	}
 	return c, nil
 }
