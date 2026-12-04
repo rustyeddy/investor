@@ -308,7 +308,10 @@ aligns or a compared run does not reconcile. It never writes.
 
 - **Alignment.** Windows are matched by their exact test window. A window only one
   side has is listed as unmatched; a side with the same test window twice is
-  refused.
+  refused. A run is used only if its out-of-sample attempt covers exactly the
+  spec's test window, and so does Trader's run (`from` and `to` in `run.json`)
+  where it records them; otherwise its figures are withheld with the reason, and
+  the window is not comparable.
 - **Figures per run.** RunID and selected parameters; Trader's net return and
   maximum percentage drawdown of equity, as its result records them (`not
   recorded` for older runs, with no delta); realized and end-of-run unrealized
@@ -335,10 +338,12 @@ aligns or a compared run does not reconcile. It never writes.
   build). Amounts are compared as decimals and settings as JSON with sorted keys,
   so formatting is never a difference.
 - **Comparability.** A window is `not comparable` when a run does not reconcile
-  or a `limits` fact differs; `unverified` when nothing recorded differs but both
-  archives omit a fact that limits comparability (the out-of-sample data check,
-  Trader's execution settings or its price series), which `unverified` names, so
-  matching absences never read as parity; and `verified` otherwise.
+  or a `limits` fact differs; `unverified` when nothing recorded differs but the
+  evidence that would confirm parity is missing, which `unverified` names, so
+  matching absences never read as parity: both archives omit the out-of-sample
+  data check, its fingerprint, complete coverage, Trader's execution settings or
+  its price series, or either run's `run.json` omits its bounds; and `verified`
+  otherwise.
 - **Aggregate.** Over the comparable (`verified` or `unverified`) windows, with
   the number of each and of windows left out as not comparable: completed
   positions, realized P&L and spread summed, and the stop moves. The mean net

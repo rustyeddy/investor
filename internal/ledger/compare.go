@@ -101,7 +101,8 @@ type Metrics struct {
 	RunID      string     `json:"run_id"`
 	Params     wfa.Params `json:"params"`
 	Reconciled bool       `json:"reconciled"`
-	// Issues say why the run is not reconciled; its figures are then absent.
+	// Issues say why the run's figures cannot be used: it does not reconcile, or
+	// it did not run over the window it is aligned on. Its figures are then absent.
 	Issues []string `json:"issues,omitempty"`
 
 	InitialBalance *wfa.Money `json:"initial_balance,omitempty"`
@@ -355,7 +356,7 @@ func align(repo *portfolio.Repo, b, v portfolio.Experiment) (Aligned, error) {
 		return a, err
 	}
 	a.Differences = differences(b, v, bres, vres)
-	a.Unverified = unverified(b.Report(), v.Report(), bres, vres)
+	a.Unverified = unverified(b, v, bres, vres)
 	switch {
 	case !a.Baseline.Reconciled || !a.Variant.Reconciled ||
 		slices.ContainsFunc(a.Differences, func(d Difference) bool { return d.Kind == Limits }):
@@ -381,6 +382,10 @@ func metrics(repo *portfolio.Repo, e portfolio.Experiment) (Metrics, *compareRes
 		return m, nil, nil
 	}
 	m.RunID, m.Params = pr.RunID, pr.Params
+	if issues := windowIssues(e.Report().Spec.Test, *pr); len(issues) > 0 {
+		m.Issues = issues
+		return m, nil, nil
+	}
 	l, err := build(repo, e, []string{pr.RunID})
 	if err != nil {
 		return m, nil, err
@@ -408,6 +413,22 @@ func metrics(repo *portfolio.Repo, e portfolio.Experiment) (Metrics, *compareRes
 	runFigures(&m, run, res)
 	return m, &res, nil
 }
+
+// windowIssues checks that the out-of-sample attempt, and Trader's run where it
+// records its bounds, cover exactly the test window the experiment is aligned on.
+func windowIssues(test wfa.Window, pr portfolio.Run) []string {
+	var out []string
+	if !sameWindow(pr.Window, test) {
+		out = append(out, fmt.Sprintf("the out-of-sample attempt covers %s, not the spec's test window %s", windowString(pr.Window), windowString(test)))
+	}
+	if r := pr.Record; r != nil && !r.From.IsZero() && !r.To.IsZero() && !sameWindow(wfa.Window{From: r.From, To: r.To}, test) {
+		out = append(out, fmt.Sprintf("Trader's run %s covers %s, not the spec's test window %s", pr.RunID,
+			windowString(wfa.Window{From: r.From, To: r.To}), windowString(test)))
+	}
+	return out
+}
+
+func sameWindow(a, b wfa.Window) bool { return a.From.Equal(b.From) && a.To.Equal(b.To) }
 
 // runFigures fills m from a reconciled run's ledger and Trader's result.
 func runFigures(m *Metrics, run Run, res compareResult) {
@@ -572,10 +593,31 @@ func differences(b, v portfolio.Experiment, bres, vres *compareResult) []Differe
 
 // unverified names the facts that limit comparability and that neither side
 // records, so that matching "not recorded" never reads as confirmed parity.
-func unverified(br, vr wfa.Report, bres, vres *compareResult) []string {
+// A fact one side records and the other does not is already a limits
+// difference. Data must also be fingerprinted and complete on both sides, and
+// each run's bounds recorded by Trader.
+func unverified(b, v portfolio.Experiment, bres, vres *compareResult) []string {
+	br, vr := b.Report(), v.Report()
 	var out []string
-	if !hasDataCheck(br) && !hasDataCheck(vr) {
+	bd, vd := dataCheck(br), dataCheck(vr)
+	switch {
+	case !hasDataCheck(br) && !hasDataCheck(vr):
 		out = append(out, "out-of-sample data check (source, fingerprint, bars, gaps)")
+	default:
+		if bd.Fingerprint == "" && vd.Fingerprint == "" {
+			out = append(out, "out-of-sample data fingerprint")
+		}
+		if !bd.Complete && !vd.Complete {
+			out = append(out, "complete out-of-sample data coverage")
+		}
+	}
+	for _, side := range []struct {
+		name string
+		e    portfolio.Experiment
+	}{{"baseline", b}, {"variant", v}} {
+		if r := oosRun(side.e); r != nil && r.Record != nil && (r.Record.From.IsZero() || r.Record.To.IsZero()) {
+			out = append(out, "Trader's run bounds ("+side.name+")")
+		}
 	}
 	if bres != nil && vres != nil {
 		if bres.Settings == nil && vres.Settings == nil {

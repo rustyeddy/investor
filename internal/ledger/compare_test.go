@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -269,5 +270,55 @@ func TestCompactAndCapitalIgnoreFormatting(t *testing.T) {
 		if d.Field == "initial_balance" {
 			t.Fatalf("capital differs: %+v", d)
 		}
+	}
+}
+
+// A package whose spec names a test window its out-of-sample run did not cover
+// is not compared on that window: var-oos2016's spec says 2016, but its attempt
+// and Trader's run cover 2015.
+func TestCompareRefusesARunOutsideItsTestWindow(t *testing.T) {
+	repo := comparePortfolio(t)
+	c, err := Compare(repo, "var", "var")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Windows) != 2 || c.Windows[0].Comparability == NotComparable {
+		t.Fatalf("windows = %+v", c.Windows)
+	}
+	w := c.Windows[1]
+	issues := strings.Join(w.Baseline.Issues, "; ")
+	if w.Window.From.Year() != 2016 || w.Comparability != NotComparable || w.Baseline.Reconciled || w.Baseline.Trades != 0 ||
+		!strings.Contains(issues, "attempt covers [2015-01-01, 2016-01-01), not the spec's test window [2016-01-01, 2017-01-01)") ||
+		!strings.Contains(issues, "Trader's run "+wfa01OOS+" covers [2015-01-01, 2016-01-01)") {
+		t.Fatalf("2016 window = %+v", w)
+	}
+	if c.Aggregate == nil || c.Aggregate.Windows != 1 || c.Aggregate.Excluded != 1 || CompareVerdict(c) == nil {
+		t.Fatalf("aggregate = %+v, verdict %v", c.Aggregate, CompareVerdict(c))
+	}
+}
+
+// Data checks on both sides that agree but carry no fingerprint do not confirm
+// that the runs saw the same bars.
+func TestCompareUnfingerprintedDataIsUnverified(t *testing.T) {
+	root := copyPortfolio(t)
+	noPrint := func(m map[string]any) {
+		for _, d := range m["data"].([]any) {
+			delete(d.(map[string]any), "fingerprint")
+		}
+	}
+	variantOf(t, root, "backtests/emax/EURUSD/H1/f/base", "f-base", "f-base", noPrint)
+	variantOf(t, root, "backtests/emax/EURUSD/H1/f/var", "f-var", "f-var", noPrint)
+	repo, err := portfolio.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	c, err := Compare(repo, "f-base", "f-var")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := c.Windows[0]
+	if len(w.Differences) != 0 || w.Comparability != Unverified || !slices.Contains(w.Unverified, "out-of-sample data fingerprint") {
+		t.Fatalf("window = %+v / %q", w.Differences, w.Unverified)
 	}
 }
