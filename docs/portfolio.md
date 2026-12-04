@@ -248,7 +248,10 @@ reads the trade ledger of the experiment's out-of-sample runs (or the runs named
 and Trader's equity series from each run's verified account journal, and prints a
 summary per run, or with `--json` the result (`cluster_version` 1). It analyses
 only runs whose ledger reconciles, and exits non-zero unless every run is
-analysed. It never writes.
+analysed. By default it takes every out-of-sample attempt, including one that
+ended before Trader assigned a RunID, which is reported as not analysed. A run
+that does not reconcile lists the ledger's issues and each failed check with
+Trader's and the ledger's values. It never writes.
 
 - **Order.** Trades are taken in the close time of their last exit fill; trades
   that close at the same time keep the journal order of those fills (`seq`), so
@@ -259,15 +262,19 @@ analysed. It never writes.
   `S`).
 - **Streaks.** The longest win and loss streaks, with their dates and realized
   P&L, and how many streaks there were of each length.
-- **Weeks.** Realized P&L by trading week, by close time. A week starts at the
-  Sunday 17:00 New York rollover (the FX week), whatever the daylight-saving
-  offset; `start` is in UTC. The worst and best weeks and the number of losing
-  weeks are reported.
+- **Weeks.** Realized P&L by trading week, from every exit fill at its own time:
+  a partial exit counts in its week, and so does an exit from a position still
+  open at the end. The week's trade, win, loss and scratch counts are of trades
+  whose final exit was in it. A week starts at the Sunday 17:00 New York rollover
+  (the FX week), whatever the daylight-saving offset; `start` is in UTC. The worst
+  and best weeks and the number of losing weeks are reported.
 - **Drawdowns.** From Trader's archived equity series (`equity_drawdowns`):
   every fall below a running peak, its trough, and the recovery to the peak's
   value, or none when the run ends below it. Depth is in money and as a percentage
-  of the peak (to `num.Rate` precision), and duration runs from the peak to the
-  recovery or the series' end. The five deepest are kept. When the account journal
+  of the peak, rounded once to eight places as Trader rounds its maximum
+  percentage drawdown, and duration runs from the peak to the recovery or the
+  series' end. The five deepest by amount are kept, deepest first; the largest
+  percentage fall can rank lower, and Trader's result records it. When the account journal
   is not archived or does not reconcile, this is `unavailable` with the reason. The
   same is reported for the running realized P&L of closed trades alone, without
   marks, and labelled trade-only (`trade_only_drawdowns`), never as equity.
@@ -278,6 +285,9 @@ analysed. It never writes.
   streaks and the worst week it reports the observed value, the shuffled 5th,
   50th and 95th percentiles (nearest rank), and the share of shuffles at least
   as extreme. The comparison is descriptive: one run's trades are not independent
-  draws. The seed, the number of shuffles and the trade and week counts are in
-  the output.
+  draws. It moves completed trades, so its worst week is completed-trade P&L
+  booked at each trade's final close (`week_basis`); this differs from the
+  exit-fill weeks above only when a trade exits in parts over two weeks or a
+  position is still open at the end. The summary shows both. The seed,
+  the number of shuffles and the trade and week counts are in the output.
 

@@ -26,7 +26,7 @@ const (
 
 // WeekBoundary documents how trades are grouped into weeks: the FX trading week,
 // which opens at the 17:00 New York rollover on Sunday.
-const WeekBoundary = "weeks start Sunday 17:00 America/New_York (the FX rollover), by each trade's close time"
+const WeekBoundary = "weeks start Sunday 17:00 America/New_York (the FX rollover), realized by each exit fill's time"
 
 // Order documents the order trades are analysed in.
 const Order = "close time of the last exit fill; ties by that fill's journal seq"
@@ -35,7 +35,9 @@ const Order = "close time of the last exit fill; ties by that fill's journal seq
 const (
 	DefaultSeed     = 1
 	DefaultShuffles = 1000
-	topDrawdowns    = 5
+	// ShuffleWeekBasis is what the shuffle's worst week sums.
+	ShuffleWeekBasis = "completed-trade P&L booked at each trade's final close"
+	topDrawdowns     = 5
 )
 
 var newYork = mustLocation("America/New_York")
@@ -120,14 +122,18 @@ type StreakCount struct {
 	Count  int `json:"count"`
 }
 
-// Week is the trades that closed in one trading week.
+// Week is one trading week. Realized is the P&L of every exit fill in the week,
+// partial exits and exits of positions still open at the end included, so a
+// trade that closes over two weeks counts in both. Trades, Wins, Losses and
+// Scratches count the trades whose final exit was in the week.
 type Week struct {
 	Start     time.Time `json:"start"` // in UTC
+	Exits     int       `json:"exits"` // exit fills
+	Realized  wfa.Money `json:"realized"`
 	Trades    int       `json:"trades"`
 	Wins      int       `json:"wins"`
 	Losses    int       `json:"losses"`
 	Scratches int       `json:"scratches"`
-	Realized  wfa.Money `json:"realized"`
 }
 
 // Drawdowns are the falls of one series from a peak.
@@ -137,7 +143,7 @@ type Drawdowns struct {
 	Unavailable string     `json:"unavailable,omitempty"`
 	Points      int        `json:"points"`
 	Episodes    int        `json:"episodes"`
-	Deepest     []Drawdown `json:"deepest"` // up to five, deepest first
+	Deepest     []Drawdown `json:"deepest"` // up to five, deepest by amount first; the largest percentage fall can rank lower
 }
 
 // Drawdown is one fall from a peak to its trough and back.
@@ -155,12 +161,16 @@ type Drawdown struct {
 
 // Shuffle compares the observed streaks and worst week with the same realized
 // outcomes shuffled across the run's fixed close times. It is descriptive: the
-// trades of one run are not independent draws.
+// trades of one run are not independent draws. It shuffles completed trades,
+// so its worst week is completed-trade P&L booked at each trade's final close
+// (WeekBasis), which differs from the exit-fill weeks when a trade exits in
+// parts over two weeks or a position is still open at the end.
 type Shuffle struct {
 	Seed        uint64     `json:"seed"`
 	Shuffles    int        `json:"shuffles"`
 	Trades      int        `json:"trades"`
-	Weeks       int        `json:"weeks"`
+	Weeks       int        `json:"weeks"` // weeks with a final close
+	WeekBasis   string     `json:"week_basis"`
 	LongestWin  Comparison `json:"longest_win"`
 	LongestLoss Comparison `json:"longest_loss"`
 	WorstWeek   Comparison `json:"worst_week"`
@@ -184,19 +194,30 @@ func BuildClusters(repo *portfolio.Repo, id string, opts ClusterOptions, runIDs 
 	if err != nil {
 		return Clusters{}, err
 	}
+	// By default every out-of-sample attempt is analysed, including one that
+	// ended before Trader assigned a RunID: it is reported as not analysed, so
+	// the verdict fails rather than the attempt being left out.
+	var unassigned []portfolio.Run
 	if len(runIDs) == 0 {
 		for _, r := range e.Runs {
-			if r.Phase == wfa.PhaseTest && r.RunID != "" {
+			switch {
+			case r.Phase != wfa.PhaseTest:
+			case r.RunID == "":
+				unassigned = append(unassigned, r)
+			default:
 				runIDs = append(runIDs, r.RunID)
 			}
 		}
-		if len(runIDs) == 0 {
+		if len(runIDs) == 0 && len(unassigned) == 0 {
 			return Clusters{}, fmt.Errorf("ledger: experiment %q has no out-of-sample run", e.ID)
 		}
 	}
 	l, err := build(repo, e, runIDs)
 	if err != nil {
 		return Clusters{}, err
+	}
+	if len(runIDs) == 0 {
+		l.Runs = []Run{} // build reads every run when none is named
 	}
 	c := Clusters{Version: ClusterVersion, LedgerVersion: l.Version, Experiment: l.Experiment, Package: l.Package,
 		Instrument: l.Instrument, Interval: l.Interval, Evidence: l.Evidence, Order: Order, WeekBoundary: WeekBoundary,
@@ -208,6 +229,9 @@ func BuildClusters(repo *portfolio.Repo, id string, opts ClusterOptions, runIDs 
 			curve, cerr = repo.ReconcileRun(e, run.RunID)
 		}
 		c.Runs = append(c.Runs, Cluster(run, curve, cerr, opts))
+	}
+	for _, pr := range unassigned {
+		c.Runs = append(c.Runs, Cluster(buildRun(repo, e, pr), nil, nil, opts))
 	}
 	return c, nil
 }
@@ -245,6 +269,11 @@ func Cluster(run Run, curve []wfa.EquityPoint, curveErr error, opts ClusterOptio
 	rc.TradeOnly = Drawdowns{Source: "trade-only: running realized P&L of closed trades, without marks", Deepest: []Drawdown{}}
 	if !run.Reconciled {
 		rc.Issues = append([]string{"the run's ledger does not reconcile with Trader; not analysed"}, run.Issues...)
+		for _, c := range run.Reconciliation {
+			if !c.OK {
+				rc.Issues = append(rc.Issues, fmt.Sprintf("%s: Trader %s, ledger %s", c.Name, c.Trader, c.Ledger))
+			}
+		}
 		rc.Equity.Unavailable, rc.TradeOnly.Unavailable = "run not analysed", "run not analysed"
 		return rc
 	}
@@ -299,14 +328,52 @@ func Cluster(run Run, curve []wfa.EquityPoint, curveErr error, opts ClusterOptio
 	rc.LongestWin, rc.WinStreaks = streaks(seq, 'W', pnls, times, cur)
 	rc.LongestLoss, rc.LossStreaks = streaks(seq, 'L', pnls, times, cur)
 
-	weekOf := make([]int, len(trades)) // index into rc.Weeks
-	for k, t := range trades {
-		start := weekStart(t.at)
-		if n := len(rc.Weeks); n == 0 || !rc.Weeks[n-1].Start.Equal(start) {
-			rc.Weeks = append(rc.Weeks, Week{Start: start, Realized: toMoney(zero(cur))})
+	// Weeks realize each exit fill when it happened; their trade counts are of
+	// final closes.
+	weeks := map[time.Time]*Week{}
+	weekAt := func(at time.Time) *Week {
+		start := weekStart(at)
+		w := weeks[start]
+		if w == nil {
+			w = &Week{Start: start, Realized: toMoney(zero(cur))}
+			weeks[start] = w
 		}
-		w := &rc.Weeks[len(rc.Weeks)-1]
-		weekOf[k] = len(rc.Weeks) - 1
+		return w
+	}
+	exits := func(xs []Fill) bool {
+		for _, x := range xs {
+			if x.PnL == nil {
+				rc.Issues = append(rc.Issues, fmt.Sprintf("exit %s has no realized P&L", x.ID))
+				return false
+			}
+			m, err := num.ParseMoney(x.PnL.Amount, cur)
+			if err != nil {
+				rc.Issues = append(rc.Issues, fmt.Sprintf("exit %s has realized P&L %q", x.ID, x.PnL.Amount))
+				return false
+			}
+			w := weekAt(x.Time)
+			w.Exits++
+			w.Realized = addMoney(w.Realized, m, cur)
+		}
+		return true
+	}
+	for _, t := range run.Trades {
+		if !exits(t.Exits) {
+			rc.Analysed = false
+			return rc
+		}
+	}
+	for _, o := range run.Open {
+		if !exits(o.Exits) {
+			rc.Analysed = false
+			return rc
+		}
+	}
+	// The shuffle moves completed trades, so it compares weeks of final closes.
+	weekOf := make([]int, len(trades)) // index of the trade's final-close week
+	var closeWeeks []num.Money
+	for k, t := range trades {
+		w := weekAt(t.at)
 		w.Trades++
 		switch seq[k] {
 		case 'W':
@@ -316,8 +383,16 @@ func Cluster(run Run, curve []wfa.EquityPoint, curveErr error, opts ClusterOptio
 		default:
 			w.Scratches++
 		}
-		w.Realized = addMoney(w.Realized, t.pnl, cur)
+		if k == 0 || !weekStart(trades[k-1].at).Equal(w.Start) {
+			closeWeeks = append(closeWeeks, zero(cur))
+		}
+		weekOf[k] = len(closeWeeks) - 1
+		closeWeeks[weekOf[k]], _ = closeWeeks[weekOf[k]].Add(t.pnl)
 	}
+	for _, w := range weeks {
+		rc.Weeks = append(rc.Weeks, *w)
+	}
+	slices.SortFunc(rc.Weeks, func(a, b Week) int { return a.Start.Compare(b.Start) })
 	for k := range rc.Weeks {
 		w := rc.Weeks[k]
 		m := money(w.Realized, cur)
@@ -335,7 +410,7 @@ func Cluster(run Run, curve []wfa.EquityPoint, curveErr error, opts ClusterOptio
 	rc.TradeOnly = tradeOnlyDrawdowns(rc.TradeOnly, pnls, times, cur)
 	rc.Equity = equityDrawdowns(rc.Equity, curve, curveErr, cur)
 	if len(trades) > 0 && opts.Shuffles > 0 {
-		rc.Shuffle = shuffle(rc, pnls, weekOf, len(rc.Weeks), cur, opts)
+		rc.Shuffle = shuffle(rc, pnls, weekOf, closeWeeks, cur, opts)
 	}
 	return rc
 }
@@ -451,10 +526,9 @@ func drawdowns(d Drawdowns, pts []point, pct bool) Drawdowns {
 			dd.Recovered = &t
 		}
 		if pct && sign(peak.v) > 0 {
-			if r, err := depth.Div(peak.v); err == nil {
-				if p, err := r.MulRate(hundred); err == nil {
-					dd.DepthPct = p.String()
-				}
+			// Rounded once, as Trader rounds its maximum percentage drawdown.
+			if p, err := wfa.PercentOf(dd.Depth.Amount, dd.PeakValue.Amount); err == nil {
+				dd.DepthPct = p
 			}
 		}
 		all = append(all, dd)
@@ -486,20 +560,11 @@ func drawdowns(d Drawdowns, pts []point, pct bool) Drawdowns {
 	return d
 }
 
-var hundred = mustRate("100")
-
-func mustRate(s string) num.Rate {
-	r, err := num.ParseRate(s)
-	if err != nil {
-		panic(err)
-	}
-	return r
-}
-
 // shuffle permutes the realized outcomes across the fixed close times and
 // weeks, opts.Shuffles times, from a generator seeded with opts.Seed for each
 // run, so a run's result does not depend on the other runs.
-func shuffle(rc RunClusters, pnls []num.Money, weekOf []int, weeks int, cur num.Currency, opts ClusterOptions) *Shuffle {
+func shuffle(rc RunClusters, pnls []num.Money, weekOf []int, closeWeeks []num.Money, cur num.Currency, opts ClusterOptions) *Shuffle {
+	weeks := len(closeWeeks)
 	rng := rand.New(rand.NewPCG(opts.Seed, opts.Seed^0x9e3779b97f4a7c15))
 	perm := slices.Clone(pnls)
 	wins, losses := make([]int, opts.Shuffles), make([]int, opts.Shuffles)
@@ -537,8 +602,13 @@ func shuffle(rc RunClusters, pnls []num.Money, weekOf []int, weeks int, cur num.
 	if rc.LongestLoss != nil {
 		obsLoss = rc.LongestLoss.Length
 	}
-	obsWorst := money(rc.WorstWeek.Realized, cur)
-	return &Shuffle{Seed: opts.Seed, Shuffles: opts.Shuffles, Trades: len(pnls), Weeks: weeks,
+	obsWorst := closeWeeks[0]
+	for _, m := range closeWeeks[1:] {
+		if less(m, obsWorst) {
+			obsWorst = m
+		}
+	}
+	return &Shuffle{Seed: opts.Seed, Shuffles: opts.Shuffles, Trades: len(pnls), Weeks: weeks, WeekBasis: ShuffleWeekBasis,
 		LongestWin:  compareInts(obsWin, wins),
 		LongestLoss: compareInts(obsLoss, losses),
 		WorstWeek:   compareMoney(obsWorst, worst)}

@@ -59,10 +59,10 @@ func (p *printer) clusterRun(r RunClusters) {
 	streak("win", r.LongestWin, win)
 	streak("loss", r.LongestLoss, loss)
 	if r.WorstWeek != nil {
-		p.f("  %d weeks, %d losing; worst week of %s: %s %s", len(r.Weeks), r.LosingWeeks,
+		p.f("  %d weeks, %d losing by exit-fill P&L; worst week of %s: %s %s", len(r.Weeks), r.LosingWeeks,
 			r.WorstWeek.Start.Format(time.DateOnly), r.WorstWeek.Realized.Amount, r.WorstWeek.Realized.Currency)
 		if week != nil {
-			p.f("; shuffled p5 %s, p50 %s, %s of shuffles as low", week.P5, week.P50, week.AsExtreme)
+			p.f("; by final close %s, shuffled p5 %s, p50 %s, %s of shuffles as low", week.Observed, week.P5, week.P50, week.AsExtreme)
 		}
 		p.f("; best week of %s: %s %s\n", r.BestWeek.Start.Format(time.DateOnly), r.BestWeek.Realized.Amount, r.BestWeek.Realized.Currency)
 	}
@@ -88,7 +88,7 @@ func (p *printer) drawdowns(name string, d Drawdowns) {
 	if dd.Recovered != nil {
 		end = "recovered " + dd.Recovered.Format(time.DateOnly)
 	}
-	p.f("  deepest %s drawdown: %s %s%s, peak %s, trough %s, %s, %s; %d episodes\n", name, dd.Depth.Amount, dd.Depth.Currency, pct,
+	p.f("  deepest %s drawdown by amount: %s %s%s, peak %s, trough %s, %s, %s; %d episodes\n", name, dd.Depth.Amount, dd.Depth.Currency, pct,
 		dd.Peak.Format(time.DateOnly), dd.Trough.Format(time.DateOnly), end, days(dd.DurationSeconds), d.Episodes)
 }
 

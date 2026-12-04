@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +20,13 @@ var opts = ClusterOptions{Seed: 7, Shuffles: 200}
 // at journal seq.
 func tradeAt(id string, t time.Time, seq int, amount string) Trade {
 	m := wfa.Money{Amount: amount, Currency: "USD"}
-	return Trade{Entry: Fill{ID: id}, Exits: []Fill{{Seq: seq, Time: t}}, Realized: &m}
+	x := m
+	return Trade{Entry: Fill{ID: id}, Exits: []Fill{{ID: id + "-x", Seq: seq, Time: t, PnL: &x}}, Realized: &m}
+}
+
+// exitAt is an exit fill realizing amount at t.
+func exitAt(id string, t time.Time, seq int, amount string) Fill {
+	return Fill{ID: id, Seq: seq, Time: t, PnL: &wfa.Money{Amount: amount, Currency: "USD"}}
 }
 
 func reconciledRun(trades ...Trade) Run {
@@ -96,6 +104,40 @@ func TestWeeksStartSundayAtTheNewYorkRollover(t *testing.T) {
 	}
 }
 
+// A trade that exits in part one week and closes the next realizes in both
+// weeks; the shuffle, which moves completed trades, books it at its final close.
+// An exit from a position still open at the end is realized too.
+func TestWeeksRealizeExitFillsAcrossWeeks(t *testing.T) {
+	week1, week2 := utc("2015-01-07T10:00:00Z"), utc("2015-01-14T10:00:00Z")
+	m := wfa.Money{Amount: "-60", Currency: "USD"}
+	split := Trade{Entry: Fill{ID: "a"}, Exits: []Fill{exitAt("a1", week1, 1, "40"), exitAt("a2", week2, 2, "-100")}, Realized: &m}
+	run := reconciledRun(split, tradeAt("b", week2.Add(time.Hour), 3, "10"))
+	run.Open = []Position{{Entry: Fill{ID: "c"}, Exits: []Fill{exitAt("c1", week2.Add(2*time.Hour), 4, "5")}}}
+	rc := Cluster(run, nil, nil, opts)
+	if !rc.Analysed || len(rc.Weeks) != 2 {
+		t.Fatalf("run = %+v", rc)
+	}
+	w1, w2 := rc.Weeks[0], rc.Weeks[1]
+	if w1.Realized.Amount != "40" || w1.Exits != 1 || w1.Trades != 0 ||
+		w2.Realized.Amount != "-85" || w2.Exits != 3 || w2.Trades != 2 || w2.Wins != 1 || w2.Losses != 1 {
+		t.Fatalf("weeks = %+v", rc.Weeks)
+	}
+	if rc.LosingWeeks != 1 || rc.WorstWeek.Realized.Amount != "-85" || rc.BestWeek.Realized.Amount != "40" {
+		t.Fatalf("worst %+v, best %+v", rc.WorstWeek, rc.BestWeek)
+	}
+	s := rc.Shuffle
+	if s.Weeks != 1 || s.WeekBasis != ShuffleWeekBasis || s.WorstWeek.Observed != "-50" {
+		t.Fatalf("shuffle = %+v", s)
+	}
+	var out bytes.Buffer
+	if err := WriteClusterSummary(&out, Clusters{Runs: []RunClusters{rc}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "worst week of 2015-01-11: -85 USD; by final close -50") {
+		t.Fatalf("summary:\n%s", out.String())
+	}
+}
+
 func equityPoints(values ...string) []wfa.EquityPoint {
 	start := utc("2015-01-05T00:00:00Z")
 	var out []wfa.EquityPoint
@@ -121,6 +163,16 @@ func TestDrawdownEpisodesFromTheEquitySeries(t *testing.T) {
 	if first.Depth.Amount != "10" || first.DepthPct != "10" || first.Recovered == nil || !first.Recovered.Equal(start.Add(3*time.Hour)) ||
 		first.DurationSeconds != 3*3600 {
 		t.Fatalf("first = %+v", first)
+	}
+}
+
+// The percentage is rounded once, as Trader rounds it: dividing first and
+// rounding the ratio to eight places would give 9.99595.
+func TestDrawdownPercentIsRoundedOnce(t *testing.T) {
+	rc := Cluster(reconciledRun(tradeAt("a", utc("2015-01-05T01:00:00Z"), 1, "1")),
+		equityPoints("12345", "11111"), nil, ClusterOptions{})
+	if d := rc.Equity.Deepest; len(d) != 1 || d[0].Depth.Amount != "1234" || d[0].DepthPct != "9.99594978" {
+		t.Fatalf("deepest = %+v", d)
 	}
 }
 
@@ -200,6 +252,13 @@ func TestUnreconciledRunIsNotAnalysed(t *testing.T) {
 	if rc.Analysed || len(rc.Issues) != 2 || rc.Shuffle != nil || rc.Trades != 0 || rc.Equity.Unavailable == "" {
 		t.Fatalf("run = %+v", rc)
 	}
+	// A failed check with no issue of its own still says what disagreed.
+	run.Issues = nil
+	run.Reconciliation = []Check{{Name: "wins", Trader: "9", Ledger: "9", OK: true}, {Name: "realized P&L", Trader: "5 USD", Ledger: "4 USD"}}
+	rc = Cluster(run, nil, nil, opts)
+	if len(rc.Issues) != 2 || rc.Issues[1] != "realized P&L: Trader 5 USD, ledger 4 USD" {
+		t.Fatalf("issues = %q", rc.Issues)
+	}
 	if err := ClusterVerdict(Clusters{Runs: []RunClusters{rc}}); err == nil {
 		t.Fatal("verdict passed an unanalysed run")
 	}
@@ -240,5 +299,38 @@ func TestHistoricalRunClusters(t *testing.T) {
 	}
 	if _, err := BuildClusters(r, wfa01, opts, "run_01M8600S0W2PX33XJXVGXV7700"); err == nil {
 		t.Fatal("an unknown run was accepted")
+	}
+}
+
+// An out-of-sample attempt that ended before Trader assigned a RunID is kept
+// in the default selection and fails the verdict.
+func TestUnassignedOutOfSampleAttemptFailsTheVerdict(t *testing.T) {
+	root := copyPortfolio(t)
+	dir := filepath.Join(root, filepath.FromSlash(wfa01Dir))
+	p := filepath.Join(dir, portfolio.ManifestFile)
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = bytes.Replace(data, []byte(`"run_id": "`+wfa01OOS+`"`), []byte(`"run_id": ""`), 1)
+	if err := os.WriteFile(p, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(dir, portfolio.RunsDir, wfa01OOS)); err != nil {
+		t.Fatal(err)
+	}
+	resign(t, dir)
+	r, err := portfolio.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	c, err := BuildClusters(r, wfa01, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Runs) != 1 || c.Runs[0].Analysed || c.Runs[0].RunID != "" ||
+		!strings.Contains(strings.Join(c.Runs[0].Issues, "; "), "no Trader RunID") || ClusterVerdict(c) == nil {
+		t.Fatalf("clusters = %+v", c.Runs)
 	}
 }
