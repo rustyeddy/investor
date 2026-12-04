@@ -74,6 +74,10 @@ RunIDs are named.
    explanation as a hypothesis with the test that would refute it, on data the
    post-mortem has not seen.
 
+The [backtest post-mortem skill](../skills/backtest-post-mortem/SKILL.md) is this
+procedure for an agent, with its evidence checks and report format. A worked
+example is Portfolio's `research/postmortem-mrv-audusd-h1-trail-53`.
+
 ## Rules that hold for all of them
 
 - Trader is authoritative for fills, realized P&L and equity. The commands
