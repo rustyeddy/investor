@@ -1,22 +1,84 @@
 # Backtest Diagnostics
 
-Backtest Diagnostics is a planned set of reusable Go tools for people and agents to investigate completed backtests. The first question is whether wins and losses cluster and what those trades have in common. The tools help turn the observations into hypotheses for later tests.
+Backtest Diagnostics are five `investor portfolio` commands that study finished
+backtests offline, from archived Portfolio evidence, without rerunning anything.
+They answer what a run's trades did, when its gains and losses came, what the
+trades had in common at entry and along the way, and how a variant differs from
+a baseline window by window. Everything they report is descriptive. A pattern
+they show is a hypothesis to test in a new backtest on unseen data, not a result.
 
-| Tool | What it does | Inputs |
-| --- | --- | --- |
-| [Trade ledger](https://github.com/rustyeddy/investor/issues/71) | Reconstructs trades from recorded fills. Keeps open positions separate, flags incomplete evidence, and reconciles closed-trade totals with Trader. | Archived run records and journals |
-| [Win/loss clustering](https://github.com/rustyeddy/investor/issues/75) | Measures streaks, weekly gains and losses, and equity drawdowns. Compares streaks and worst weeks with a seeded shuffle within each test window. | Trade ledger and archived account equity |
-| [Entry conditions](https://github.com/rustyeddy/investor/issues/74) | Groups trades by spread relative to ATR, recent volatility, and moving-average slope. Shows sample counts and realized P&L by group and window. | Trade ledger and verified bars available at the entry decision |
-| [Trade paths and exits](https://github.com/rustyeddy/investor/issues/73) | Measures hold time, favorable and adverse price excursions, and giveback. Groups results by outcome and exit reason. | Trade ledger and verified bars from the holding period |
-| [Run comparison](https://github.com/rustyeddy/investor/issues/72) | Aligns baseline and variant windows and compares return, drawdown, trade count, position size, costs, and exits. Flags differences that limit comparisons. | Trade ledger, archived run summaries, and account journals |
+Each command prints a human summary, or with `--json` a versioned result from the
+same Go calculation. Each exits non-zero when evidence is missing, unverified or
+inconsistent, and says why. None writes anything, and none submits or simulates
+an order. The details of every calculation are in the
+[Portfolio guide](portfolio.md); this page is how to use them together.
 
-## First implementation
+## The commands
 
-Build the ledger, then win/loss clustering. Start with the WFA-02 EUR/USD fixture from [Investor #53](https://github.com/rustyeddy/investor/issues/53), and use the [AUD/USD H1 baseline](https://github.com/rustyeddy/portfolio/blob/main/backtests/mrv/AUDUSD/H1/rolling/run1/report.md) and [fixed 10-pip trail](https://github.com/rustyeddy/portfolio/pull/20) to check that the same tools work across runs. Use the archived test windows and keep the 2023+ holdout outside this work.
+| Command | Question | Needs | Output version |
+| --- | --- | --- | --- |
+| [`ledger <experiment> [run...]`](portfolio.md#trade-ledger) | What trades did each run make, and do they add up to Trader's result? | Archived `run.json` and `events.jsonl` | `ledger_version` 1 |
+| [`clusters <experiment> [run...]`](portfolio.md#win-and-loss-clustering) | Did wins and losses cluster in streaks or weeks more than a shuffle of the same outcomes would? Where were the drawdowns? | The ledger, plus `account.jsonl` for equity drawdowns | `cluster_version` 1 |
+| [`compare <baseline> <variant>`](portfolio.md#run-comparison) | How does a variant differ from a baseline, window by window, and can the windows be compared at all? | The ledger and run results of both sides | `compare_version` 1 |
+| [`paths <experiment> [run...]`](portfolio.md#trade-paths) | How far did each trade go for and against it between entry and exit, and how much did the exit give back? | The ledger, plus verified bars of the run's window from Trader | `paths_version` 1 |
+| [`entries <experiment> [run...]`](portfolio.md#entry-conditions) | What did the market look like at each entry decision, and how did trades in each condition do? | The ledger, plus verified bars of the run's window and the window before it from Trader | `entries_version` 1 |
 
-## Evidence and outputs
+`<experiment>` is an experiment id from `investor portfolio list`; for `compare`,
+either side may also be a rolling experiment id, which takes all its windows.
+`clusters`, `paths` and `entries` take the experiment's out-of-sample runs unless
+RunIDs are named.
 
-- Use Investor's verified [Portfolio reader](portfolio.md) for finalized records. Keep the source archive read-only. Trader is authoritative for fills, realized P&L, and account equity.
-- Return a human-readable report and versioned machine-readable results from the same Go calculations. Include RunIDs, window boundaries, sample counts, analysis version, and data fingerprints where applicable. Mark missing costs or data as unavailable.
-- Require verified historical bars for entry and trade-path metrics. Entry features use only data available at the decision time. Excursions from OHLC bars are estimates with limits at entry, exit, and inside the bar.
-- Treat clusters and shared conditions as exploratory. Record the hypothesis and its evidence before choosing another pair, timeframe, or backtest to test it.
+## Data requirements
+
+- **Archived evidence.** The commands read only packages whose files verify
+  against `checksums.sha256` (see [Reading the repository](portfolio.md#reading-the-repository)).
+  The Portfolio root is `/srv/portfolio` unless `--root` or
+  `INVESTOR_PORTFOLIO_ROOT` names another checkout or worktree. A run whose ledger
+  does not reconcile with Trader's result is reported, and not analysed further by
+  any command.
+- **Bars, for `paths` and `entries` only.** These read bars from Trader's REST API:
+  `--trader <url>`, or the experiment spec's `trader_api` (the token comes from the
+  spec's `token_env`, by default `TRADER_API_TOKEN`). They are read with the
+  request the run's data preflight made. They must reproduce the fingerprint that
+  the data check in `experiment.json` recorded, or the run is not measured. So a
+  run archived without a fingerprinted data check cannot be measured. A Trader
+  serving a different revision of the data fails the check rather than giving
+  different numbers. `entries` also verifies the history before the window
+  against the data check that ends where it begins (for a test window, its
+  training window).
+- **No Trader process is needed** for `ledger`, `clusters` and `compare`.
+- **Older runs.** Runs archived before Trader recorded some fields have less to
+  say. Without `open_order`, closes pair by instrument and are flagged. Without
+  `spread`, there is no cost estimate. Without settings or a net return, those
+  figures are reported as not recorded. Nothing missing is ever read as zero.
+
+## A post-mortem, in order
+
+1. **List and pick.** Run `investor portfolio list`. Note the experiment ids and
+   check that their evidence is `complete`.
+2. **Ledger.** `investor portfolio ledger <id>` for each window. Every run must
+   reconcile; stop and report any that does not.
+3. **Compare.** `investor portfolio compare <baseline> <variant>`. Check that each
+   window is `verified`; read any `limits`, `design` and `provenance` differences
+   before reading results.
+4. **Clusters.** `investor portfolio clusters <id>` per window. Check whether the
+   worst streaks and weeks are inside the shuffled range before calling anything a
+   cluster.
+5. **Paths and entries.** With a Trader serving the archived data,
+   `investor portfolio paths --trader <url> <id>` and
+   `investor portfolio entries --trader <url> <id>` per window. Check that every
+   run's bars matched their data check and how many trades were not measured or
+   flagged.
+6. **Write it up.** Tie every figure to its RunID and window. Separate what
+   repeated in every window from what happened once. Write each candidate
+   explanation as a hypothesis with the test that would refute it, on data the
+   post-mortem has not seen.
+
+## Rules that hold for all of them
+
+- Trader is authoritative for fills, realized P&L and equity. The commands
+  reconcile with it and never recompute its accounting.
+- Archived evidence is read-only. A post-mortem goes in a new `research/` package
+  in Portfolio, which cites the archived packages it used.
+- Keep reserved holdouts (the 2023+ period for the AUD/USD studies) out of a
+  post-mortem.
