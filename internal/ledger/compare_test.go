@@ -322,3 +322,47 @@ func TestCompareUnfingerprintedDataIsUnverified(t *testing.T) {
 		t.Fatalf("window = %+v / %q", w.Differences, w.Unverified)
 	}
 }
+
+// A complete, fingerprinted data check of another window is no evidence for the
+// aligned one, even when both archives carry the same one: the run and spec say
+// 2015, the check says 2014.
+func TestCompareDataCheckMustCoverTheTestWindow(t *testing.T) {
+	root := copyPortfolio(t)
+	wrong := func(m map[string]any) {
+		for _, d := range m["data"].([]any) {
+			if d := d.(map[string]any); d["phase"] == "oos" {
+				d["window"] = map[string]any{"from": "2014-01-01T00:00:00Z", "to": "2015-01-01T00:00:00Z"}
+			}
+		}
+	}
+	variantOf(t, root, "backtests/emax/EURUSD/H1/w/base", "w-base", "w-base", wrong)
+	variantOf(t, root, "backtests/emax/EURUSD/H1/w/var", "w-var", "w-var", wrong)
+	repo, err := portfolio.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	c, err := Compare(repo, "w-base", "w-var")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := c.Windows[0]
+	if w.Comparability != Unverified || len(w.Unverified) == 0 || !strings.Contains(w.Unverified[0], "data check covering the test window") {
+		t.Fatalf("window = %s %q", w.Comparability, w.Unverified)
+	}
+	// Against a package whose check does cover 2015, the mismatch is a difference.
+	c, err = Compare(repo, wfa01, "w-var")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w = c.Windows[0]
+	found := false
+	for _, d := range w.Differences {
+		if d.Field == "data.source" && d.Kind == Limits && strings.Contains(d.Variant, "checked [2014-01-01, 2015-01-01)") {
+			found = true
+		}
+	}
+	if !found || w.Comparability != NotComparable {
+		t.Fatalf("window = %s %+v", w.Comparability, w.Differences)
+	}
+}

@@ -602,7 +602,7 @@ func unverified(b, v portfolio.Experiment, bres, vres *compareResult) []string {
 	bd, vd := dataCheck(br), dataCheck(vr)
 	switch {
 	case !hasDataCheck(br) && !hasDataCheck(vr):
-		out = append(out, "out-of-sample data check (source, fingerprint, bars, gaps)")
+		out = append(out, "out-of-sample data check covering the test window (source, fingerprint, bars, gaps)")
 	default:
 		if bd.Fingerprint == "" && vd.Fingerprint == "" {
 			out = append(out, "out-of-sample data fingerprint")
@@ -631,15 +631,26 @@ func unverified(b, v portfolio.Experiment, bres, vres *compareResult) []string {
 }
 
 func hasDataCheck(r wfa.Report) bool {
-	return slices.ContainsFunc(r.Data, func(d wfa.DataCheck) bool { return d.Phase == wfa.PhaseTest })
+	return slices.ContainsFunc(r.Data, func(d wfa.DataCheck) bool {
+		return d.Phase == wfa.PhaseTest && sameWindow(d.Window, r.Spec.Test)
+	})
 }
 
-// dataCheck is the report's data check of the out-of-sample window.
+// dataCheck is the report's data check of exactly the test window. A check of
+// another window is not evidence for this one: it is reported as such.
 func dataCheck(r wfa.Report) wfa.DataCheck {
+	var other []string
 	for _, d := range r.Data {
-		if d.Phase == wfa.PhaseTest {
+		if d.Phase != wfa.PhaseTest {
+			continue
+		}
+		if sameWindow(d.Window, r.Spec.Test) {
 			return d
 		}
+		other = append(other, windowString(d.Window))
+	}
+	if len(other) > 0 {
+		return wfa.DataCheck{Source: "not recorded for the test window (checked " + strings.Join(other, ", ") + ")"}
 	}
 	return wfa.DataCheck{Source: "not recorded"}
 }

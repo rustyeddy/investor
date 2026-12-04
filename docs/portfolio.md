@@ -340,8 +340,8 @@ aligns or a compared run does not reconcile. It never writes.
 - **Comparability.** A window is `not comparable` when a run does not reconcile
   or a `limits` fact differs; `unverified` when nothing recorded differs but the
   evidence that would confirm parity is missing, which `unverified` names, so
-  matching absences never read as parity: both archives omit the out-of-sample
-  data check, its fingerprint, complete coverage, Trader's execution settings or
+  matching absences never read as parity: both archives omit a data check of
+  exactly the test window (a check of another window does not count), its fingerprint, complete coverage, Trader's execution settings or
   its price series, or either run's `run.json` omits its bounds; and `verified`
   otherwise.
 - **Aggregate.** Over the comparable (`verified` or `unverified`) windows, with
