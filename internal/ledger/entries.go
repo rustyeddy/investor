@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/rustyeddy/trader/marketdata"
@@ -37,9 +38,11 @@ const (
 
 // The rules every result follows; they are written into the output.
 const (
-	CutoffRule = "The decision cutoff is the entry fill's time. Only bars whose available_at is at or before it are " +
-		"used, so the bar the strategy decided on (which closes as the entry fills at the next open) counts and the " +
-		"bar the entry filled in does not."
+	CutoffRule = "The decision bar is the one that opened at the entry order's requested time, which Trader stamps " +
+		"with the opening of the bar the strategy decided on; the decision cutoff is that bar's available_at, " +
+		"whenever the order later filled. Only bars whose available_at is at or before the cutoff are used, so the " +
+		"decision bar counts and nothing that became available later, such as the bars a resting order waited " +
+		"through or the bar it filled in, does."
 	GroupRule = "Each feature splits a run's trades with that feature into terciles by nearest rank: low is at or " +
 		"below the first cut, mid above it and at or below the second, high above the second. Runs with fewer than " +
 		"three such trades have one group, all. Trades without the feature are grouped as missing."
@@ -111,9 +114,12 @@ type EntryTrade struct {
 	EntryTime time.Time  `json:"entry_time"`
 	ExitCause string     `json:"exit_cause"`
 	Realized  *wfa.Money `json:"realized"`
-	Cutoff    time.Time  `json:"cutoff"`
-	// DecisionBar is the opening time of the last bar available at the cutoff.
+	// RequestType is the entry order's type (market, limit, stop, ...).
+	RequestType string `json:"request_type,omitempty"`
+	// DecisionBar is the opening time of the bar the strategy decided on, and
+	// Cutoff its availability: the decision time.
 	DecisionBar time.Time `json:"decision_bar,omitzero"`
+	Cutoff      time.Time `json:"cutoff,omitzero"`
 	SpreadATR   string    `json:"spread_atr,omitempty"`
 	ATRPct      string    `json:"atr_pct,omitempty"`
 	SlopeATR    string    `json:"ma_slope_atr,omitempty"`
@@ -182,7 +188,7 @@ func BuildEntries(ctx context.Context, repo *portfolio.Repo, id string, source B
 				re.Issues = []string{issue}
 				break
 			}
-			measureEntries(&re, run, bars, gaps)
+			measureEntries(&re, run, rep.Spec.Instrument, bars, gaps)
 		}
 		out.Runs = append(out.Runs, re)
 	}
@@ -246,20 +252,35 @@ func historyAndWindow(ctx context.Context, src market.Source, rep wfa.Report, ru
 	return bars, gaps, ""
 }
 
-func measureEntries(re *RunEntries, run Run, bars []marketdata.Bar, gaps []market.Gap) {
+// measureEntries computes each closed trade's features from bars, the verified
+// series of instrument.
+func measureEntries(re *RunEntries, run Run, instrument string, bars []marketdata.Bar, gaps []market.Gap) {
 	re.Measured = true
 	re.OpenAtEnd = len(run.Open)
 	for _, t := range run.Trades {
-		et := EntryTrade{Entry: t.Entry.ID, Side: t.Side, EntryTime: t.Entry.Time, ExitCause: t.ExitCause,
-			Realized: t.Realized, Cutoff: t.Entry.Time}
-		f, err := entryFeatures(bars, et.Cutoff, t.Side == "long")
-		if err != nil {
-			et.Missing = err.Error()
-		} else {
-			et.DecisionBar = f.decision
+		et := EntryTrade{Entry: t.Entry.ID, Side: t.Side, EntryTime: t.Entry.Time, ExitCause: t.ExitCause, Realized: t.Realized}
+		if t.Request != nil {
+			et.RequestType = t.Request.Type
+		}
+		switch {
+		case !strings.EqualFold(t.Instrument, instrument):
+			et.Missing = fmt.Sprintf("instrument %s, not the verified series' %s", t.Instrument, instrument)
+		case t.Request == nil:
+			et.Missing = "the journal records no request for the entry order: its decision time is unknown"
+		default:
+			f, err := entryFeatures(bars, t.Request.Time, t.Side == "long")
+			if err != nil {
+				et.Missing = err.Error()
+				break
+			}
+			et.DecisionBar, et.Cutoff = f.decision, f.cutoff
 			et.SpreadATR, et.ATRPct, et.SlopeATR = f.spreadATR, f.atrPct, f.slopeATR
+			if !f.next.Equal(t.Entry.Time) {
+				// A closed market only delays the next open; anything else filled later.
+				addFlagTo(&et.Flags, "did not fill at the open of the bar after its decision bar")
+			}
 			for _, g := range gaps {
-				if g.Kind != "closure" && g.Start.Before(et.Cutoff) && g.End.After(f.first) {
+				if g.Kind != "closure" && g.Start.Before(f.cutoff) && g.End.After(f.first) {
 					addFlagTo(&et.Flags, fmt.Sprintf("the lookback spans a %s gap of %d bars", g.Kind, g.Bars))
 				}
 			}
@@ -278,19 +299,31 @@ func addFlagTo(flags *[]string, f string) {
 }
 
 type features struct {
-	decision, first             time.Time
+	decision, cutoff, first     time.Time
+	next                        time.Time // the opening of the bar after the decision bar; zero if none
 	spreadATR, atrPct, slopeATR string
 }
 
-// entryFeatures computes the features from the bars available at cutoff, and
-// from nothing later. bars are in opening order.
-func entryFeatures(bars []marketdata.Bar, cutoff time.Time, long bool) (features, error) {
-	n := sort.Search(len(bars), func(k int) bool { return bars[k].AvailableAt.After(cutoff) })
-	avail := bars[:n]
-	if len(avail) < lookbackBars {
-		return features{}, fmt.Errorf("%d bars available at the cutoff; the features need %d", len(avail), lookbackBars)
+// entryFeatures computes the features of an entry decided on the bar that opened
+// at decision, from the bars available by that bar's availability (the cutoff),
+// and from nothing later. bars are in opening order; their availability is
+// checked bar by bar, never assumed to be in order.
+func entryFeatures(bars []marketdata.Bar, decision time.Time, long bool) (features, error) {
+	d := sort.Search(len(bars), func(k int) bool { return !bars[k].Time.Before(decision) })
+	if d == len(bars) || !bars[d].Time.Equal(decision) {
+		return features{}, fmt.Errorf("no verified bar opened at the decision time %s", decision.UTC().Format(time.RFC3339))
 	}
-	w := avail[len(avail)-lookbackBars:]
+	cutoff := bars[d].AvailableAt
+	w := make([]marketdata.Bar, 0, lookbackBars)
+	for k := d; k >= 0 && len(w) < lookbackBars; k-- {
+		if !bars[k].AvailableAt.After(cutoff) {
+			w = append(w, bars[k])
+		}
+	}
+	if len(w) < lookbackBars {
+		return features{}, fmt.Errorf("%d bars available at the cutoff; the features need %d", len(w), lookbackBars)
+	}
+	slices.Reverse(w)
 	for _, b := range w {
 		if b.Mid.IsZero() {
 			return features{}, fmt.Errorf("the bar at %s has no mid prices", b.Time.UTC().Format(time.RFC3339))
@@ -331,7 +364,11 @@ func entryFeatures(bars []marketdata.Bar, cutoff time.Time, long bool) (features
 	spread := new(big.Rat).Sub(priceRat(last.Ask.Close), priceRat(last.Bid.Close))
 	pct := new(big.Rat).Quo(atr, priceRat(last.Mid.Close))
 	pct.Mul(pct, big.NewRat(100, 1))
-	return features{decision: last.Time, first: w[0].Time,
+	var next time.Time
+	if d+1 < len(bars) {
+		next = bars[d+1].Time
+	}
+	return features{decision: last.Time, cutoff: cutoff, first: w[0].Time, next: next,
 		spreadATR: places(new(big.Rat).Quo(spread, atr)), atrPct: places(pct), slopeATR: places(slope)}, nil
 }
 

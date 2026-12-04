@@ -32,15 +32,15 @@ func rising(n int) []marketdata.Bar {
 // ATR(14) is 0.0004; the spread is 0.0002; the SMA(20) rises 0.0001 a bar.
 func TestEntryFeaturesOnAKnownSeries(t *testing.T) {
 	bars := rising(30)
-	f, err := entryFeatures(bars, at(25), true)
+	f, err := entryFeatures(bars, at(24), true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Available at 25:00 are bars 0-24; the decision bar is bar 24.
-	if !f.decision.Equal(at(24)) || !f.first.Equal(at(0)) || f.spreadATR != "0.5" || f.slopeATR != "1.25" {
+	// Decided on bar 24, so the cutoff is 25:00 and bars 0-24 are used.
+	if !f.decision.Equal(at(24)) || !f.cutoff.Equal(at(25)) || !f.first.Equal(at(0)) || f.spreadATR != "0.5" || f.slopeATR != "1.25" {
 		t.Fatalf("features = %+v", f)
 	}
-	short, _ := entryFeatures(bars, at(25), false)
+	short, _ := entryFeatures(bars, at(24), false)
 	if short.slopeATR != "-1.25" || short.spreadATR != f.spreadATR || short.atrPct != f.atrPct {
 		t.Fatalf("short = %+v", short)
 	}
@@ -51,7 +51,7 @@ func TestEntryFeaturesOnAKnownSeries(t *testing.T) {
 func TestLaterBarsCannotInfluenceEntryFeatures(t *testing.T) {
 	bars := rising(30)
 	cutoff := at(25)
-	want, err := entryFeatures(bars, cutoff, true)
+	want, err := entryFeatures(bars, at(24), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,29 +61,104 @@ func TestLaterBarsCannotInfluenceEntryFeatures(t *testing.T) {
 			changed[k] = hbar(k, "2.00000", "2.50000", "1.50000", "2.40000")
 		}
 	}
-	got, err := entryFeatures(changed, cutoff, true)
+	got, err := entryFeatures(changed, at(24), true)
 	if err != nil || got != want {
 		t.Fatalf("a later bar changed the features: %+v vs %+v (%v)", got, want, err)
 	}
 	// Changing a bar that was available does change them.
 	changed[24] = hbar(24, "1.00240", "1.01000", "1.00200", "1.00900")
-	if moved, _ := entryFeatures(changed, cutoff, true); moved == want {
+	if moved, _ := entryFeatures(changed, at(24), true); moved == want {
 		t.Fatal("the decision bar did not count")
 	}
 }
 
+// Availability is checked bar by bar: a bar that opened before the decision but
+// became available after it is skipped, so changing it changes nothing.
+func TestALateAvailableBarIsSkipped(t *testing.T) {
+	late := func(price string) []marketdata.Bar {
+		bars := rising(40)
+		bars[30] = hbar(30, price, price, price, price)
+		bars[30].AvailableAt = at(36) // after the cutoff at 35:00
+		return bars
+	}
+	a, err := entryFeatures(late("1.00300"), at(34), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := entryFeatures(late("1.90000"), at(34), true)
+	if err != nil || a != b || !a.first.Equal(at(9)) {
+		t.Fatalf("an unavailable bar counted: %+v vs %+v (%v)", a, b, err)
+	}
+}
+
+// A resting entry decided on bar 30 that fills at 33:00 is profiled at its
+// decision: the bars it waited through and the one it filled in do not count.
+func TestADelayedFillIsProfiledAtItsDecision(t *testing.T) {
+	trade := func(bars []marketdata.Bar) EntryTrade {
+		win := wfa.Money{Amount: "5", Currency: "USD"}
+		run := Run{AccountCurrency: "USD", Trades: []Trade{{Instrument: "AUDUSD", Side: "long",
+			Entry: Fill{ID: "e", Time: at(33)}, Request: &Request{Time: at(30), Type: "limit"}, Realized: &win}}}
+		var re RunEntries
+		measureEntries(&re, run, "AUDUSD", bars, nil)
+		return re.Trades[0]
+	}
+	bars := rising(40)
+	want := trade(bars)
+	for k := 31; k <= 33; k++ {
+		bars[k] = hbar(k, "1.50000", "1.60000", "1.40000", "1.55000")
+	}
+	got := trade(bars)
+	if got.Missing != "" || !got.Cutoff.Equal(at(31)) || !got.DecisionBar.Equal(at(30)) || got.RequestType != "limit" ||
+		got.SpreadATR != want.SpreadATR || got.ATRPct != want.ATRPct || got.SlopeATR != want.SlopeATR ||
+		!slices.Contains(got.Flags, "did not fill at the open of the bar after its decision bar") {
+		t.Fatalf("delayed fill: %+v vs %+v", got, want)
+	}
+}
+
+// A trade on another instrument, or without a recorded request, has no features.
+func TestEntriesNeedTheInstrumentAndARequest(t *testing.T) {
+	win := wfa.Money{Amount: "5", Currency: "USD"}
+	run := Run{AccountCurrency: "USD", Trades: []Trade{
+		{Instrument: "USDCAD", Side: "long", Entry: Fill{ID: "a", Time: at(25)}, Request: &Request{Time: at(24)}, Realized: &win},
+		{Instrument: "AUDUSD", Side: "long", Entry: Fill{ID: "b", Time: at(25)}, Realized: &win},
+		{Instrument: "AUDUSD", Side: "long", Entry: Fill{ID: "c", Time: at(25)}, Request: &Request{Time: at(24), Type: "market"}, Realized: &win},
+	}}
+	var re RunEntries
+	measureEntries(&re, run, "AUDUSD", rising(30), nil)
+	// Across a closure the next bar opens later than the cutoff: still the next open, not flagged.
+	closed := rising(30)
+	for k := 25; k < 30; k++ {
+		closed[k].Time, closed[k].AvailableAt = closed[k].Time.Add(48*time.Hour), closed[k].AvailableAt.Add(48*time.Hour)
+	}
+	var weekend RunEntries
+	friday := Run{AccountCurrency: "USD", Trades: []Trade{{Instrument: "AUDUSD", Side: "long", Entry: Fill{ID: "d", Time: closed[25].Time},
+		Request: &Request{Time: at(24), Type: "market"}, Realized: &win}}}
+	measureEntries(&weekend, friday, "AUDUSD", closed, nil)
+	if wt := weekend.Trades[0]; wt.Missing != "" || len(wt.Flags) != 0 || !wt.Cutoff.Equal(at(25)) {
+		t.Fatalf("weekend entry: %+v", wt)
+	}
+	if re.Trades[0].Missing != "instrument USDCAD, not the verified series' AUDUSD" ||
+		!strings.Contains(re.Trades[1].Missing, "no request for the entry order") ||
+		re.Trades[2].Missing != "" || len(re.Trades[2].Flags) != 0 || !re.Trades[2].Cutoff.Equal(at(25)) {
+		t.Fatalf("trades = %+v", re.Trades)
+	}
+}
+
 func TestEntryFeaturesNeedHistoryAndPrices(t *testing.T) {
-	if _, err := entryFeatures(rising(30), at(24), true); err == nil || !strings.Contains(err.Error(), "24 bars available at the cutoff; the features need 25") {
+	if _, err := entryFeatures(rising(30), at(23), true); err == nil || !strings.Contains(err.Error(), "24 bars available at the cutoff; the features need 25") {
 		t.Fatalf("short history: %v", err)
+	}
+	if _, err := entryFeatures(rising(30), at(24).Add(30*time.Minute), true); err == nil || !strings.Contains(err.Error(), "no verified bar opened at the decision time") {
+		t.Fatalf("no decision bar: %v", err)
 	}
 	bars := rising(30)
 	bars[10].Mid = marketdata.OHLC{}
-	if _, err := entryFeatures(bars, at(25), true); err == nil || !strings.Contains(err.Error(), "no mid prices") {
+	if _, err := entryFeatures(bars, at(24), true); err == nil || !strings.Contains(err.Error(), "no mid prices") {
 		t.Fatalf("no mid: %v", err)
 	}
 	bars = rising(30)
 	bars[24].Ask = marketdata.OHLC{}
-	if _, err := entryFeatures(bars, at(25), true); err == nil || !strings.Contains(err.Error(), "no spread") {
+	if _, err := entryFeatures(bars, at(24), true); err == nil || !strings.Contains(err.Error(), "no spread") {
 		t.Fatalf("no ask: %v", err)
 	}
 }
@@ -184,5 +259,19 @@ func TestBuildEntriesVerifiesHistoryAndWindow(t *testing.T) {
 	var out bytes.Buffer
 	if err := WriteEntriesSummary(&out, x); err != nil || !strings.Contains(out.String(), "Exploratory") || !strings.Contains(out.String(), "not measured") {
 		t.Fatalf("summary: %v\n%s", err, out.String())
+	}
+}
+
+// The ledger keeps the entry order's requested line, for trades and positions.
+func TestLedgerRecordsTheEntryRequest(t *testing.T) {
+	r := Assemble(journal(
+		`{"seq":1,"time":"2015-01-05T00:00:00Z","order":1,"state":"requested","instrument":"AUDUSD","action":"open","direction":"long","type":"limit"}`,
+		`{"seq":2,"time":"2015-01-05T03:00:00Z","order":1,"id":"sim-1","state":"filled","instrument":"AUDUSD","action":"open","direction":"long","units":"10","fill_price":"0.8"}`,
+		`{"seq":3,"time":"2015-01-05T04:00:00Z","order":2,"id":"sim-2","state":"filled","instrument":"AUDUSD","action":"close","direction":"long","cause":"strategy","units":"10","fill_price":"0.8","open_order":"sim-1"}`,
+		`{"seq":4,"time":"2015-01-05T05:00:00Z","order":3,"id":"sim-3","state":"filled","instrument":"AUDUSD","action":"open","direction":"long","units":"10","fill_price":"0.8"}`,
+	), usdResult(1, 0, 0, 1, "0", `[{"instrument":"AUDUSD","direction":"long","units":"10","entry_price":"0.8"}]`))
+	if !r.Reconciled || r.Trades[0].Request == nil || *r.Trades[0].Request != (Request{Time: utc("2015-01-05T00:00:00Z"), Type: "limit"}) ||
+		r.Open[0].Request != nil {
+		t.Fatalf("run = %+v", r)
 	}
 }

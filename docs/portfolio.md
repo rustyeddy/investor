@@ -445,11 +445,20 @@ window) are read and verified too. History that cannot be verified is left out
 and noted, and a trade too early to have enough verified history has no features.
 Every data identity used is in the output, in order.
 
-**Decision cutoff.** The entry fill's time. Only bars whose `available_at` is at or
-before it are used. In the archived runs, the strategy decides on a bar's close
-and the entry fills at the next bar's open. So the decision bar counts, and the
-bar the entry filled in, which opens at the cutoff and is not available until
-later, does not. Nothing later can change a feature, and a test enforces that.
+**Decision cutoff.** The ledger keeps each entry order's `requested` line
+(`entry_request`). Trader stamps it with the opening time of the bar the strategy
+decided on. That bar is the decision bar, and its `available_at` is the cutoff,
+which Trader calls the order's decision time, however much later the order
+filled. Only bars whose `available_at` is at or before the cutoff are used,
+checked bar by bar rather than assumed to be in order. So the decision bar
+counts, and nothing that became available later does: not a resting order's
+waiting bars, not the bar it filled in, not a late bar. Tests enforce all three.
+A trade that did not fill at the open of the bar after its decision bar is
+flagged. An entry that fills at the next open after a market closure, such as
+Friday's close to Sunday's open, is not flagged, since no bar came between. A trade has no features, with the reason, when:
+- its journal records no request;
+- no verified bar opened at the request's time;
+- it is on another instrument than the verified series.
 
 **Features.** All are on mid prices, over the last 25 bars available at the cutoff
 (bars, not hours, so market closures are skipped), and are exact decimals to
