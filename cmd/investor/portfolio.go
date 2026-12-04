@@ -226,6 +226,42 @@ func newPortfolioCommand(stdout io.Writer) *cobra.Command {
 	}
 	pathsCmd.Flags().BoolVar(&pathsJSON, "json", false, "print the versioned result as JSON")
 	pathsCmd.Flags().StringVar(&pathsTrader, "trader", "", "Trader API base URL, overriding trader_api.base_url in the experiment's spec")
+	var entriesJSON bool
+	var entriesTrader string
+	entriesCmd := &cobra.Command{
+		Use:   "entries <experiment-id> [run-id...]",
+		Short: "Group trades by entry conditions known at the decision: spread to ATR, volatility, MA slope",
+		Long: "Reads each run's bars from Trader's REST API, verified against the experiment's data checks (the\n" +
+			"window, and the window before it for history), computes each trade's entry features from bars available\n" +
+			"at its decision cutoff only, and groups the trades into terciles per feature with counts, realized P&L\n" +
+			"and loss concentration. Exploratory. By default the experiment's out-of-sample runs. Prints a summary,\n" +
+			"or the versioned result with --json. Exits non-zero unless every run is measured. See\n" +
+			"docs/portfolio.md#entry-conditions.",
+		Args: cobra.MinimumNArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			repo, err := portfolio.Open(root)
+			if err != nil {
+				return err
+			}
+			defer repo.Close()
+			source := func(sp wfa.Spec) (market.Source, error) { return sp.Source(entriesTrader, os.Getenv) }
+			x, err := ledger.BuildEntries(c.Context(), repo, args[0], source, args[1:]...)
+			if err != nil {
+				return err
+			}
+			if entriesJSON {
+				err = encode(x)
+			} else {
+				err = ledger.WriteEntriesSummary(stdout, x)
+			}
+			if err != nil {
+				return err
+			}
+			return ledger.EntriesVerdict(x)
+		},
+	}
+	entriesCmd.Flags().BoolVar(&entriesJSON, "json", false, "print the versioned result as JSON")
+	entriesCmd.Flags().StringVar(&entriesTrader, "trader", "", "Trader API base URL, overriding trader_api.base_url in the experiment's spec")
 	var packagePath string
 	archive := &cobra.Command{
 		Use:   "archive <worktree> <report.json>",
@@ -249,7 +285,7 @@ func newPortfolioCommand(stdout io.Writer) *cobra.Command {
 		},
 	}
 	archive.Flags().StringVar(&packagePath, "path", "", "new package: backtests/<strategy>/<INSTRUMENT>/<Interval>/<experiment>/<run>")
-	cmd.AddCommand(list, summary, cat, reconcile, ledgerCmd, clustersCmd, compare, pathsCmd, archive)
+	cmd.AddCommand(list, summary, cat, reconcile, ledgerCmd, clustersCmd, compare, pathsCmd, entriesCmd, archive)
 	return cmd
 }
 
