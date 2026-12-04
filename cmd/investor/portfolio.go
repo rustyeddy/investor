@@ -161,6 +161,34 @@ func newPortfolioCommand(stdout io.Writer) *cobra.Command {
 	clustersCmd.Flags().BoolVar(&clusterJSON, "json", false, "print the versioned result as JSON")
 	clustersCmd.Flags().Uint64Var(&opts.Seed, "seed", ledger.DefaultSeed, "seed of the shuffle comparison")
 	clustersCmd.Flags().IntVar(&opts.Shuffles, "shuffles", ledger.DefaultShuffles, "number of shuffles per run; 0 skips the comparison")
+	var compareJSON bool
+	compare := &cobra.Command{
+		Use:   "compare <baseline> <variant>",
+		Short: "Compare a variant's out-of-sample runs with a baseline's, window by window",
+		Long: "Aligns the out-of-sample runs of two experiments, or of two rolling experiments' windows, by test\n" +
+			"window, and sets their net return, equity drawdown, trades, position sizes, estimated spread cost,\n" +
+			"exit causes and stop moves side by side, with every recorded difference in instrument, data,\n" +
+			"capital, execution settings, design and builds. Prints a report, or the versioned comparison with\n" +
+			"--json. Exits non-zero when no window aligns or a compared run does not reconcile. See\n" +
+			"docs/portfolio.md#run-comparison.",
+		Args: cobra.ExactArgs(2),
+		RunE: withRepo(func(repo *portfolio.Repo, args []string) error {
+			c, err := ledger.Compare(repo, args[0], args[1])
+			if err != nil {
+				return err
+			}
+			if compareJSON {
+				err = encode(c)
+			} else {
+				err = ledger.WriteComparison(stdout, c)
+			}
+			if err != nil {
+				return err
+			}
+			return ledger.CompareVerdict(c)
+		}),
+	}
+	compare.Flags().BoolVar(&compareJSON, "json", false, "print the versioned comparison as JSON")
 	var packagePath string
 	archive := &cobra.Command{
 		Use:   "archive <worktree> <report.json>",
@@ -184,7 +212,7 @@ func newPortfolioCommand(stdout io.Writer) *cobra.Command {
 		},
 	}
 	archive.Flags().StringVar(&packagePath, "path", "", "new package: backtests/<strategy>/<INSTRUMENT>/<Interval>/<experiment>/<run>")
-	cmd.AddCommand(list, summary, cat, reconcile, ledgerCmd, clustersCmd, archive)
+	cmd.AddCommand(list, summary, cat, reconcile, ledgerCmd, clustersCmd, compare, archive)
 	return cmd
 }
 

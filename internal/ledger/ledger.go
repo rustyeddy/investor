@@ -76,6 +76,19 @@ type Run struct {
 	Notes          []string `json:"notes,omitempty"`
 	Reconciliation []Check  `json:"reconciliation"`
 	Reconciled     bool     `json:"reconciled"` // assembled, every check passed and there are no issues
+	// StopMoves counts the journal's stop changes.
+	StopMoves StopMoves `json:"stop_moves"`
+}
+
+// StopMoves counts how a run's stops moved, as its journal records it: amends
+// a strategy requested and what Trader did with them, and the moves of Trader's
+// own trailing stops. A journal written before Trader supported amends records
+// none, which reads the same as a run that made none.
+type StopMoves struct {
+	AmendsRequested int `json:"amends_requested"`
+	AmendsApplied   int `json:"amends_applied"`
+	AmendsRefused   int `json:"amends_refused"`
+	Trailed         int `json:"trailed"` // a trailing stop moved ("trailed to …")
 }
 
 // Fill is one filled order as the journal records it.
@@ -288,6 +301,7 @@ type line struct {
 	State      string     `json:"state"`
 	Instrument string     `json:"instrument"`
 	Action     string     `json:"action"`
+	Reason     string     `json:"reason"`
 	Direction  string     `json:"direction"`
 	Cause      string     `json:"cause"`
 	Units      string     `json:"units"`
@@ -369,6 +383,7 @@ func Assemble(events io.Reader, resultJSON json.RawMessage) Run {
 				l.Seq, l.Time.Format(time.RFC3339), last.Seq, last.Time.Format(time.RFC3339))
 		}
 		last = l
+		a.stopMove(l)
 		if l.State == "filled" {
 			a.fill(l)
 		}
@@ -382,6 +397,21 @@ func Assemble(events io.Reader, resultJSON json.RawMessage) Run {
 			Realized: sumPnL(o.trade.Exits, a.account), Flags: o.trade.Flags})
 	}
 	return a.finish(true)
+}
+
+// stopMove counts l when it records an amend or a trailing stop's move.
+func (a *assembler) stopMove(l line) {
+	m := &a.run.StopMoves
+	switch {
+	case l.Action == "amend" && l.State == "requested":
+		m.AmendsRequested++
+	case l.Action == "amend" && l.State == "filled":
+		m.AmendsApplied++
+	case l.Action == "amend" && l.State == "rejected":
+		m.AmendsRefused++
+	case l.State == "submitted" && strings.HasPrefix(l.Reason, "trailed to "):
+		m.Trailed++
+	}
 }
 
 func (a *assembler) issue(format string, args ...any) {

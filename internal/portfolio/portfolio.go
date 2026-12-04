@@ -90,10 +90,13 @@ type File struct {
 // Record is the part of Trader's run.json the catalog reads. Result is Trader's
 // summary exactly as recorded; the catalog never recalculates it.
 type Record struct {
-	RunID     string          `json:"run_id"`
-	Kind      string          `json:"kind"`
-	Status    string          `json:"status"`
-	Error     string          `json:"error,omitempty"`
+	RunID  string `json:"run_id"`
+	Kind   string `json:"kind"`
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
+	// From and To are the market-data bounds Trader ran over, when recorded.
+	From      time.Time       `json:"from,omitzero"`
+	To        time.Time       `json:"to,omitzero"`
 	StartedAt time.Time       `json:"started_at"`
 	EndedAt   time.Time       `json:"ended_at,omitzero"`
 	Result    json.RawMessage `json:"result,omitempty"`
@@ -136,6 +139,10 @@ type Experiment struct {
 	report wfa.Report
 	sums   map[string]string
 }
+
+// Report is the experiment's experiment.json as loaded; Manifest says whether it
+// verified.
+func (e Experiment) Report() wfa.Report { return e.report }
 
 // CompleteRunCount reports how many manifest run attempts have all their
 // authoritative Trader artifacts verified. An attempt without a RunID remains

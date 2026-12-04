@@ -229,6 +229,12 @@ seconds, and:
 A quote currency the run's settings do not record (older runs) is read from a
 six-letter pair's name and noted on the run. Notes do not fail a run.
 
+**Stop moves.** Each run counts the stop changes its journal records
+(`stop_moves`): amends the strategy requested, applied (`filled`) and refused
+(`rejected`), and moves of Trader's own trailing stops (`submitted` stop orders
+whose reason is `trailed to …`). A journal written before Trader supported amends
+records none, which reads the same as a run that made none.
+
 **Reconciliation** compares the ledger with Trader's result in `run.json`: closed
 trades (one per close fill), realized P&L, wins, losses, break-even, and the open
 positions. Each of those figures must be in the result (only `open` may be
@@ -291,3 +297,63 @@ Trader's and the ledger's values. It never writes.
   position is still open at the end. The summary shows both. The seed,
   the number of shuffles and the trade and week counts are in the output.
 
+## Run comparison
+
+`investor portfolio compare <baseline> <variant>` sets a variant's out-of-sample
+runs beside a baseline's, offline, from the trade ledger and Trader's results.
+Each side is an experiment id or a rolling experiment id (every window whose
+`experiment.json` names it in `rolling`). It prints a side-by-side report, or with
+`--json` the comparison (`compare_version` 1). It exits non-zero when no window
+aligns or a compared run does not reconcile. It never writes.
+
+- **Alignment.** Windows are matched by their exact test window. A window only one
+  side has is listed as unmatched; a side with the same test window twice is
+  refused. A run is used only if its out-of-sample attempt covers exactly the
+  spec's test window, and so does Trader's run (`from` and `to` in `run.json`)
+  where it records them; otherwise its figures are withheld with the reason, and
+  the window is not comparable.
+- **Figures per run.** RunID and selected parameters; Trader's net return and
+  maximum percentage drawdown of equity, as its result records them (`not
+  recorded` for older runs, with no delta); realized and end-of-run unrealized
+  P&L; completed positions, and their wins, losses and break-even by realized
+  P&L; Trader's trade count, which is one per close fill (partial exits and
+  exits of positions still open included), labelled apart; positions open at the end; the
+  entry size of every position opened (mean, median, minimum, maximum); closed
+  trades and realized P&L by exit cause; stop moves.
+- **Costs.** The ledger's estimated spread cost (half the recorded spread × units)
+  per quote currency, over the trades that record a spread, and the realized P&L
+  at mid (realized plus that estimate) only when the estimate covers all of it:
+  every closed trade has one in the account currency, and no position still open
+  at the end has a partial exit. Spread is attributed separately because the fills are already
+  at bid or ask: realized P&L is after it. No other cost is recorded: Trader's
+  journal has no commission or financing.
+- **Deltas** are variant minus baseline, exact decimals; percentages are in
+  percentage points.
+- **Differences** list every recorded difference in the two runs' setup, by kind:
+  `limits` (instrument, interval, the out-of-sample data check's source,
+  fingerprint, bars, completeness and gaps, Trader's bar counts, initial capital,
+  and each execution setting in Trader's result, for the compared instrument
+  only), `design` (stop rules, training window, grid, selection rule and the
+  selected parameters) and `provenance` (Trader version and build, strategy
+  build). Amounts are compared as decimals and settings as JSON with sorted keys,
+  so formatting is never a difference.
+- **Comparability.** A window is `not comparable` when a run does not reconcile
+  or a `limits` fact differs; `unverified` when nothing recorded differs but the
+  evidence that would confirm parity is missing, which `unverified` names, so
+  matching absences never read as parity: both archives omit a data check of
+  exactly the test window (a check of another window does not count), its fingerprint, complete coverage, Trader's execution settings or
+  its price series, or either run's `run.json` omits its bounds; and `verified`
+  otherwise.
+- **Aggregate.** Over the comparable (`verified` or `unverified`) windows, with
+  the number of each and of windows left out as not comparable: completed
+  positions, realized P&L and spread summed, and the stop moves. The mean net
+  return and windows with a gain are given only when every included window
+  records a net return, and the worst drawdown only when every one records a
+  drawdown; how many do is always shown. Each window starts from its own capital,
+  so none of this is a compounded equity curve; the output says so and names the
+  capital, or notes that it differs between windows.
+
+Reference case: the AUD/USD H1 baseline and the fixed 10-pip trail
+(`investor portfolio compare mrv-audusd-h1-roll1 mrv-audusd-h1-stops-fixed`) align
+in all four windows, 2015 to 2018, all `verified`, with only design and
+provenance differences.

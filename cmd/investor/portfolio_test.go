@@ -145,3 +145,21 @@ func TestPortfolioClusters(t *testing.T) {
 		t.Fatal("negative shuffles were accepted")
 	}
 }
+
+// An experiment compared with itself aligns its one window with no difference;
+// the WFA-01 run records no execution settings, so parity is unverified.
+func TestPortfolioCompare(t *testing.T) {
+	out, err := portfolioCmd(t, "compare", wfa01, wfa01)
+	if err != nil || !strings.Contains(out, "Window [2015-01-01, 2016-01-01): unverified") || strings.Contains(out, "differs") {
+		t.Fatalf("compare = %v:\n%s", err, out)
+	}
+	out, err = portfolioCmd(t, "compare", "--json", wfa01, wfa01)
+	var c ledger.RunComparison
+	if err != nil || json.Unmarshal([]byte(out), &c) != nil || c.Version != ledger.CompareVersion || len(c.Windows) != 1 ||
+		c.Windows[0].Comparability != ledger.Unverified || c.Windows[0].Delta.Realized != "0 USD" {
+		t.Fatalf("compare --json = %v:\n%.400s", err, out)
+	}
+	if _, err = portfolioCmd(t, "compare", wfa01, "nothing"); err == nil {
+		t.Fatal("an unknown variant was accepted")
+	}
+}
