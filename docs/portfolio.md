@@ -168,7 +168,7 @@ package is not complete. `archive` refuses to run while `.old` exists.
 
 ## Reading the repository
 
-`list`, `summary`, `cat`, `reconcile` and `ledger` never write. `--root` (or
+`list`, `summary`, `cat`, `reconcile`, `ledger` and `clusters` never write. `--root` (or
 `INVESTOR_PORTFOLIO_ROOT`, default `/srv/portfolio`) points at the checkout or a
 worktree. Every file is opened through a root that cannot escape it, must be a
 regular file, and is hashed against `checksums.sha256` before it is used.
@@ -179,6 +179,7 @@ investor portfolio summary <experiment-id> [run-id]        # JSON, with each fil
 investor portfolio cat <experiment-id> <run-id> run.json   # one verified Trader file
 investor portfolio reconcile <experiment-id> <run-id>      # account journal against the recorded summary
 investor portfolio ledger <experiment-id> [run-id...]      # trades from the fills, reconciled with Trader (--json)
+investor portfolio clusters <experiment-id> [run-id...]    # streaks, weeks, drawdowns and a seeded shuffle (--json)
 ```
 
 `cat` and `reconcile` refuse a file that is missing, unlisted or changed, and
@@ -239,3 +240,54 @@ including each changed run file, are listed. A run without a RunID, a verified
 `run.json` or its journal is listed as not assembled, with the reason. Reference
 cases: WFA-02 EUR/USD `run1` and the AUD/USD H1 baseline and fixed-trail windows
 all assemble and reconcile in every run.
+
+## Win and loss clustering
+
+`investor portfolio clusters` measures when a run's gains and losses came. It
+reads the trade ledger of the experiment's out-of-sample runs (or the runs named),
+and Trader's equity series from each run's verified account journal, and prints a
+summary per run, or with `--json` the result (`cluster_version` 1). It analyses
+only runs whose ledger reconciles, and exits non-zero unless every run is
+analysed. By default it takes every out-of-sample attempt, including one that
+ended before Trader assigned a RunID, which is reported as not analysed. A run
+that does not reconcile lists the ledger's issues and each failed check with
+Trader's and the ledger's values. It never writes.
+
+- **Order.** Trades are taken in the close time of their last exit fill; trades
+  that close at the same time keep the journal order of those fills (`seq`), so
+  the order is stable and reproducible.
+- **Outcomes.** A trade is a win or a loss by the sign of its realized P&L, and
+  a scratch when it is exactly zero. A scratch ends any streak and starts none,
+  and is counted on its own. `sequence` lists every outcome in order (`W`, `L`,
+  `S`).
+- **Streaks.** The longest win and loss streaks, with their dates and realized
+  P&L, and how many streaks there were of each length.
+- **Weeks.** Realized P&L by trading week, from every exit fill at its own time:
+  a partial exit counts in its week, and so does an exit from a position still
+  open at the end. The week's trade, win, loss and scratch counts are of trades
+  whose final exit was in it. A week starts at the Sunday 17:00 New York rollover
+  (the FX week), whatever the daylight-saving offset; `start` is in UTC. The worst
+  and best weeks and the number of losing weeks are reported.
+- **Drawdowns.** From Trader's archived equity series (`equity_drawdowns`):
+  every fall below a running peak, its trough, and the recovery to the peak's
+  value, or none when the run ends below it. Depth is in money and as a percentage
+  of the peak, rounded once to eight places as Trader rounds its maximum
+  percentage drawdown, and duration runs from the peak to the recovery or the
+  series' end. The five deepest by amount are kept, deepest first; the largest
+  percentage fall can rank lower, and Trader's result records it. When the account journal
+  is not archived or does not reconcile, this is `unavailable` with the reason. The
+  same is reported for the running realized P&L of closed trades alone, without
+  marks, and labelled trade-only (`trade_only_drawdowns`), never as equity.
+- **Shuffle.** The run's realized outcomes are shuffled across its fixed close
+  times (so the weeks keep their trade counts) `--shuffles` times (default 1000),
+  from a generator seeded with `--seed` (default 1) separately for each run, so
+  a run's result does not depend on the others. For the longest win and loss
+  streaks and the worst week it reports the observed value, the shuffled 5th,
+  50th and 95th percentiles (nearest rank), and the share of shuffles at least
+  as extreme. The comparison is descriptive: one run's trades are not independent
+  draws. It moves completed trades, so its worst week is completed-trade P&L
+  booked at each trade's final close (`week_basis`); this differs from the
+  exit-fill weeks above only when a trade exits in parts over two weeks or a
+  position is still open at the end. The summary shows both. The seed,
+  the number of shuffles and the trade and week counts are in the output.
+

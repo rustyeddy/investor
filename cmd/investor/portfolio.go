@@ -128,6 +128,39 @@ func newPortfolioCommand(stdout io.Writer) *cobra.Command {
 		}),
 	}
 	ledgerCmd.Flags().BoolVar(&ledgerJSON, "json", false, "print the versioned ledger as JSON")
+	var clusterJSON bool
+	opts := ledger.ClusterOptions{Seed: ledger.DefaultSeed, Shuffles: ledger.DefaultShuffles}
+	clustersCmd := &cobra.Command{
+		Use:   "clusters <experiment-id> [run-id...]",
+		Short: "Measure when a run's wins and losses came: streaks, weeks, drawdowns and a seeded shuffle",
+		Long: "Orders each run's ledger trades by close time and reports win, loss and scratch counts, streaks,\n" +
+			"weekly realized P&L, drawdowns of Trader's equity series and of realized P&L alone, and how the\n" +
+			"streaks and worst week compare with the same outcomes shuffled across the run's close times.\n" +
+			"By default the experiment's out-of-sample runs. Exits non-zero unless every run is analysed.\n" +
+			"See docs/portfolio.md#win-and-loss-clustering.",
+		Args: cobra.MinimumNArgs(1),
+		RunE: withRepo(func(repo *portfolio.Repo, args []string) error {
+			if opts.Shuffles < 0 {
+				return fmt.Errorf("--shuffles must not be negative")
+			}
+			c, err := ledger.BuildClusters(repo, args[0], opts, args[1:]...)
+			if err != nil {
+				return err
+			}
+			if clusterJSON {
+				err = encode(c)
+			} else {
+				err = ledger.WriteClusterSummary(stdout, c)
+			}
+			if err != nil {
+				return err
+			}
+			return ledger.ClusterVerdict(c)
+		}),
+	}
+	clustersCmd.Flags().BoolVar(&clusterJSON, "json", false, "print the versioned result as JSON")
+	clustersCmd.Flags().Uint64Var(&opts.Seed, "seed", ledger.DefaultSeed, "seed of the shuffle comparison")
+	clustersCmd.Flags().IntVar(&opts.Shuffles, "shuffles", ledger.DefaultShuffles, "number of shuffles per run; 0 skips the comparison")
 	var packagePath string
 	archive := &cobra.Command{
 		Use:   "archive <worktree> <report.json>",
@@ -151,7 +184,7 @@ func newPortfolioCommand(stdout io.Writer) *cobra.Command {
 		},
 	}
 	archive.Flags().StringVar(&packagePath, "path", "", "new package: backtests/<strategy>/<INSTRUMENT>/<Interval>/<experiment>/<run>")
-	cmd.AddCommand(list, summary, cat, reconcile, ledgerCmd, archive)
+	cmd.AddCommand(list, summary, cat, reconcile, ledgerCmd, clustersCmd, archive)
 	return cmd
 }
 

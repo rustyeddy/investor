@@ -303,7 +303,13 @@ func (r *Repo) Reconcile(id, runID string) ([]wfa.EquityPoint, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := r.OpenArtifact(id, runID, AccountFile)
+	return r.ReconcileRun(e, runID)
+}
+
+// ReconcileRun is Reconcile for an experiment already loaded by List or
+// Experiment, so reading several runs checks the repository once.
+func (r *Repo) ReconcileRun(e Experiment, runID string) ([]wfa.EquityPoint, error) {
+	f, err := r.OpenRunArtifact(e, runID, AccountFile)
 	if err != nil {
 		return nil, err
 	}

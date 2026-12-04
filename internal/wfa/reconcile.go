@@ -7,6 +7,7 @@ import (
 	"io"
 	"math/big"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -147,6 +148,29 @@ func ReconcileAccount(journal io.Reader, sum Summary) ([]EquityPoint, error) {
 		return nil, fmt.Errorf("maximum percentage drawdown mismatch")
 	}
 	return curve, nil
+}
+
+// PercentOf is 100 × delta / base as Trader publishes it: rounded once to eight
+// decimal places, halves to even, written without trailing zeros. delta and
+// base are decimal amounts; base must not be zero.
+func PercentOf(delta, base string) (string, error) {
+	d, err := decimal(delta)
+	if err != nil {
+		return "", err
+	}
+	b, err := decimal(base)
+	if err != nil {
+		return "", err
+	}
+	if b.Sign() == 0 {
+		return "", fmt.Errorf("percentage of a zero base")
+	}
+	s := percent(d, b).FloatString(8)
+	s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+	if s == "-0" {
+		s = "0"
+	}
+	return s, nil
 }
 
 // Trader publishes percentages rounded to eight decimal places. Use the

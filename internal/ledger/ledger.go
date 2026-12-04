@@ -145,6 +145,11 @@ func Build(repo *portfolio.Repo, id string, runIDs ...string) (Ledger, error) {
 	if err != nil {
 		return Ledger{}, err
 	}
+	return build(repo, e, runIDs)
+}
+
+// build is Build for a loaded experiment.
+func build(repo *portfolio.Repo, e portfolio.Experiment, runIDs []string) (Ledger, error) {
 	l := Ledger{Version: Version, Experiment: e.ID, Package: e.Path, Instrument: e.Instrument,
 		Interval: e.Interval, Evidence: e.Evidence, Problems: slices.Clone(e.Problems), Runs: []Run{}}
 	for _, pr := range e.Runs {
