@@ -229,6 +229,12 @@ seconds, and:
 A quote currency the run's settings do not record (older runs) is read from a
 six-letter pair's name and noted on the run. Notes do not fail a run.
 
+**Stop moves.** Each run counts the stop changes its journal records
+(`stop_moves`): amends the strategy requested, applied (`filled`) and refused
+(`rejected`), and moves of Trader's own trailing stops (`submitted` stop orders
+whose reason is `trailed to …`). A journal written before Trader supported amends
+records none, which reads the same as a run that made none.
+
 **Reconciliation** compares the ledger with Trader's result in `run.json`: closed
 trades (one per close fill), realized P&L, wins, losses, break-even, and the open
 positions. Each of those figures must be in the result (only `open` may be
@@ -291,3 +297,46 @@ Trader's and the ledger's values. It never writes.
   position is still open at the end. The summary shows both. The seed,
   the number of shuffles and the trade and week counts are in the output.
 
+## Run comparison
+
+`investor portfolio compare <baseline> <variant>` sets a variant's out-of-sample
+runs beside a baseline's, offline, from the trade ledger and Trader's results.
+Each side is an experiment id or a rolling experiment id (every window whose
+`experiment.json` names it in `rolling`). It prints a side-by-side report, or with
+`--json` the comparison (`compare_version` 1). It exits non-zero when no window
+aligns or a compared run does not reconcile. It never writes.
+
+- **Alignment.** Windows are matched by their exact test window. A window only one
+  side has is listed as unmatched; a side with the same test window twice is
+  refused.
+- **Figures per run.** RunID and selected parameters; Trader's net return and
+  maximum percentage drawdown of equity, as its result records them (`not
+  recorded` for older runs, with no delta); realized and end-of-run unrealized
+  P&L; closed trades, wins, losses and break-even; positions open at the end; the
+  entry size of every position opened (mean, median, minimum, maximum); closed
+  trades and realized P&L by exit cause; stop moves.
+- **Costs.** The ledger's estimated spread cost (half the recorded spread × units)
+  per quote currency, over the trades that record a spread, and the realized P&L
+  at mid (realized plus that estimate) when every closed trade has one in the
+  account currency. Spread is attributed separately because the fills are already
+  at bid or ask: realized P&L is after it. No other cost is recorded: Trader's
+  journal has no commission or financing.
+- **Deltas** are variant minus baseline, exact decimals; percentages are in
+  percentage points.
+- **Differences** list every recorded difference in the two runs' setup, by kind:
+  `limits` (instrument, interval, the out-of-sample data check's source,
+  fingerprint, bars, completeness and gaps, Trader's bar counts, initial capital,
+  and each execution setting in Trader's result, for the compared instrument
+  only), `design` (stop rules, training window, grid, selection rule and the
+  selected parameters) and `provenance` (Trader version and build, strategy
+  build). A window with a `limits` difference, or a run that does not reconcile,
+  is not comparable.
+- **Aggregate.** Over the windows where both runs reconcile: trades, realized P&L
+  and spread summed, the mean of the windows' net returns, windows with a gain,
+  the worst drawdown and the stop moves. Each window starts from its own capital,
+  so none of this is a compounded equity curve; the output says so and names the
+  capital, or notes that it differs between windows.
+
+Reference case: the AUD/USD H1 baseline and the fixed 10-pip trail
+(`investor portfolio compare mrv-audusd-h1-roll1 mrv-audusd-h1-stops-fixed`) align
+in all four windows, 2015 to 2018, with only design and provenance differences.

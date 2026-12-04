@@ -137,6 +137,10 @@ type Experiment struct {
 	sums   map[string]string
 }
 
+// Report is the experiment's experiment.json as loaded; Manifest says whether it
+// verified.
+func (e Experiment) Report() wfa.Report { return e.report }
+
 // CompleteRunCount reports how many manifest run attempts have all their
 // authoritative Trader artifacts verified. An attempt without a RunID remains
 // in Runs and cannot count as complete.
