@@ -189,6 +189,40 @@ func build(repo *portfolio.Repo, e portfolio.Experiment, runIDs []string) (Ledge
 	return l, nil
 }
 
+// buildSelected is the ledger of the runs named in runIDs or, when none is
+// named, of every out-of-sample attempt. An attempt that ended before Trader
+// assigned a RunID is kept, not assembled, so a verdict fails rather than the
+// attempt being left out.
+func buildSelected(repo *portfolio.Repo, e portfolio.Experiment, runIDs []string) (Ledger, error) {
+	if len(runIDs) > 0 {
+		return build(repo, e, runIDs)
+	}
+	var unassigned []portfolio.Run
+	for _, r := range e.Runs {
+		switch {
+		case r.Phase != wfa.PhaseTest:
+		case r.RunID == "":
+			unassigned = append(unassigned, r)
+		default:
+			runIDs = append(runIDs, r.RunID)
+		}
+	}
+	if len(runIDs) == 0 && len(unassigned) == 0 {
+		return Ledger{}, fmt.Errorf("ledger: experiment %q has no out-of-sample run", e.ID)
+	}
+	l, err := build(repo, e, runIDs)
+	if err != nil {
+		return Ledger{}, err
+	}
+	if len(runIDs) == 0 {
+		l.Runs = []Run{} // build reads every run when none is named
+	}
+	for _, pr := range unassigned {
+		l.Runs = append(l.Runs, buildRun(repo, e, pr))
+	}
+	return l, nil
+}
+
 // Verdict is nil when the ledger has runs and every one of them was assembled
 // and reconciles, and otherwise says how many did not.
 func Verdict(l Ledger) error {

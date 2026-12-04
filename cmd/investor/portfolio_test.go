@@ -163,3 +163,16 @@ func TestPortfolioCompare(t *testing.T) {
 		t.Fatal("an unknown variant was accepted")
 	}
 }
+
+// With no Trader to read bars from, the run is reported as not measured.
+func TestPortfolioPathsWithoutTrader(t *testing.T) {
+	out, err := portfolioCmd(t, "paths", "--trader", "http://127.0.0.1:1", wfa01)
+	if err == nil || !strings.Contains(err.Error(), "1 of 1 runs not measured") || !strings.Contains(out, "not measured: bars:") {
+		t.Fatalf("paths = %v:\n%s", err, out)
+	}
+	out, err = portfolioCmd(t, "paths", "--json", "--trader", "http://127.0.0.1:1", wfa01)
+	var p ledger.Paths
+	if err == nil || json.Unmarshal([]byte(out), &p) != nil || p.Version != ledger.PathsVersion || len(p.Runs) != 1 || p.Runs[0].Measured {
+		t.Fatalf("paths --json = %v:\n%.400s", err, out)
+	}
+}

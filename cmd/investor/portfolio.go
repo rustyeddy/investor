@@ -11,7 +11,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/rustyeddy/investor/internal/ledger"
+	"github.com/rustyeddy/investor/internal/market"
 	"github.com/rustyeddy/investor/internal/portfolio"
+	"github.com/rustyeddy/investor/internal/wfa"
 )
 
 // newPortfolioCommand is `investor portfolio`: reading archived experiments in the
@@ -189,6 +191,41 @@ func newPortfolioCommand(stdout io.Writer) *cobra.Command {
 		}),
 	}
 	compare.Flags().BoolVar(&compareJSON, "json", false, "print the versioned comparison as JSON")
+	var pathsJSON bool
+	var pathsTrader string
+	pathsCmd := &cobra.Command{
+		Use:   "paths <experiment-id> [run-id...]",
+		Short: "Measure each trade's path between entry and exit against the run's verified bars",
+		Long: "Reads each run's bars from Trader's REST API with the request the data preflight made, checks them\n" +
+			"against the fingerprint the run's data check recorded, and measures every ledger trade's holding time,\n" +
+			"maximum favorable and adverse excursion and giveback from its actual fills, with bounds where a fill\n" +
+			"falls inside a bar. By default the experiment's out-of-sample runs. Prints a summary, or the versioned\n" +
+			"result with --json. Exits non-zero unless every run is measured. See docs/portfolio.md#trade-paths.",
+		Args: cobra.MinimumNArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			repo, err := portfolio.Open(root)
+			if err != nil {
+				return err
+			}
+			defer repo.Close()
+			source := func(sp wfa.Spec) (market.Source, error) { return sp.Source(pathsTrader, os.Getenv) }
+			p, err := ledger.BuildPaths(c.Context(), repo, args[0], source, args[1:]...)
+			if err != nil {
+				return err
+			}
+			if pathsJSON {
+				err = encode(p)
+			} else {
+				err = ledger.WritePathsSummary(stdout, p)
+			}
+			if err != nil {
+				return err
+			}
+			return ledger.PathsVerdict(p)
+		},
+	}
+	pathsCmd.Flags().BoolVar(&pathsJSON, "json", false, "print the versioned result as JSON")
+	pathsCmd.Flags().StringVar(&pathsTrader, "trader", "", "Trader API base URL, overriding trader_api.base_url in the experiment's spec")
 	var packagePath string
 	archive := &cobra.Command{
 		Use:   "archive <worktree> <report.json>",
@@ -212,7 +249,7 @@ func newPortfolioCommand(stdout io.Writer) *cobra.Command {
 		},
 	}
 	archive.Flags().StringVar(&packagePath, "path", "", "new package: backtests/<strategy>/<INSTRUMENT>/<Interval>/<experiment>/<run>")
-	cmd.AddCommand(list, summary, cat, reconcile, ledgerCmd, clustersCmd, compare, archive)
+	cmd.AddCommand(list, summary, cat, reconcile, ledgerCmd, clustersCmd, compare, pathsCmd, archive)
 	return cmd
 }
 
