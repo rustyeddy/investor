@@ -194,7 +194,7 @@ func BuildPaths(ctx context.Context, repo *portfolio.Repo, id string, source Bar
 		case srcErr != nil:
 			rp.Issues = []string{"no bar source: " + srcErr.Error()}
 		default:
-			bars, dataID, issue := verifiedBars(ctx, src, rep, run, cache)
+			bars, dataID, issue := verifiedBars(ctx, src, rep, run.Phase, run.Window, cache)
 			rp.Data = dataID
 			if issue != "" {
 				rp.Issues = []string{issue}
@@ -228,32 +228,32 @@ func PathsVerdict(p Paths) error {
 	return nil
 }
 
-// verifiedBars reads the run's window with the request the data preflight made
-// and checks that the bars are the ones the run's data check fingerprinted.
-func verifiedBars(ctx context.Context, src market.Source, rep wfa.Report, run Run, cache map[windowKey]market.Bars) (market.Bars, *DataIdentity, string) {
+// verifiedBars reads a phase's window with the request the data preflight made
+// and checks that the bars are the ones its data check fingerprinted.
+func verifiedBars(ctx context.Context, src market.Source, rep wfa.Report, phase wfa.Phase, w wfa.Window, cache map[windowKey]market.Bars) (market.Bars, *DataIdentity, string) {
 	var check *wfa.DataCheck
 	for k := range rep.Data {
-		if d := rep.Data[k]; d.Phase == run.Phase && sameWindow(d.Window, run.Window) {
+		if d := rep.Data[k]; d.Phase == phase && sameWindow(d.Window, w) {
 			check = &rep.Data[k]
 			break
 		}
 	}
 	if check == nil || check.Fingerprint == "" {
 		return market.Bars{}, nil, fmt.Sprintf("experiment.json records no fingerprinted data check of the %s window %s: the bars cannot be verified",
-			run.Phase, windowString(run.Window))
+			phase, windowString(w))
 	}
-	k := windowKey{run.Window.From.UTC(), run.Window.To.UTC()}
+	k := windowKey{w.From.UTC(), w.To.UTC()}
 	bars, ok := cache[k]
 	if !ok {
 		var err error
 		bars, err = src.Bars(ctx, market.Request{Instrument: rep.Spec.Instrument, Interval: rep.Spec.Interval,
-			From: run.Window.From, To: run.Window.To, AsOf: run.Window.To, Strict: true})
+			From: w.From, To: w.To, AsOf: w.To, Strict: true})
 		if err != nil {
 			return market.Bars{}, nil, "bars: " + err.Error()
 		}
 		cache[k] = bars
 	}
-	id := &DataIdentity{Source: bars.Source, Window: run.Window, AsOf: run.Window.To, Bars: len(bars.Bars),
+	id := &DataIdentity{Source: bars.Source, Window: w, AsOf: w.To, Bars: len(bars.Bars),
 		Fingerprint: bars.Fingerprint, Recorded: check.Fingerprint, Complete: bars.Coverage.Complete,
 		Gaps: slices.Clone(bars.Coverage.Gaps)}
 	if id.Gaps == nil {

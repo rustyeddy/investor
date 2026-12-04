@@ -425,3 +425,75 @@ Reference case: the AUD/USD H1 baseline and fixed-trail test windows, 2015 to
 2018, are all measured with their bars' fingerprints matching their data checks.
 The fixed trail's winners give back about 0.0010 on average, its 10-pip trail
 distance.
+
+## Entry conditions
+
+`investor portfolio entries <experiment-id> [run-id...]` groups each run's closed
+trades by what was known when the strategy decided to enter. By default it takes
+the experiment's out-of-sample runs. It prints a summary per run, or with `--json`
+the result (`entries_version` 1), and exits non-zero unless every run is measured.
+It never writes. **Everything it reports is exploratory**: the groups describe one
+sample of trades, are not evidence that a condition predicts results, and carry
+no significance test. The output says so (`label`).
+
+**Bars and their identity.** Bars come from Trader's REST API (`--trader`, or the
+spec's `trader_api`), read with the data preflight's request and verified against
+the data check recorded for the run's window, as for [trade paths](#trade-paths).
+The features need history before the window starts. So the bars of the data check
+whose window ends where the run's begins (for an out-of-sample run, its training
+window) are read and verified too. History that cannot be verified is left out
+and noted, and a trade too early to have enough verified history has no features.
+Every data identity used is in the output, in order.
+
+**Decision cutoff.** The ledger keeps each entry order's `requested` line
+(`entry_request`). Trader stamps it with the opening time of the bar the strategy
+decided on. That bar is the decision bar, and its `available_at` is the cutoff,
+which Trader calls the order's decision time, however much later the order
+filled. Only bars whose `available_at` is at or before the cutoff are used,
+checked bar by bar rather than assumed to be in order. So the decision bar
+counts, and nothing that became available later does: not a resting order's
+waiting bars, not the bar it filled in, not a late bar. Tests enforce all three.
+A trade that did not fill at the open of the bar after its decision bar is
+flagged. An entry that fills at the next open after a market closure, such as
+Friday's close to Sunday's open, is not flagged, since no bar came between. A trade has no features, with the reason, when:
+- its journal records no request;
+- no verified bar opened at the request's time;
+- it is on another instrument than the verified series.
+
+**Features.** All are on mid prices, over the last 25 bars available at the cutoff
+(bars, not hours, so market closures are skipped), and are exact decimals to
+eight places:
+
+- `spread_atr`: the decision bar's closing spread (ask close − bid close) ÷
+  ATR(14). This is the spread known at the decision, not the one the fill paid.
+- `atr_pct`: ATR(14) ÷ the decision bar's mid close × 100, recent volatility as a
+  percentage of price.
+- `ma_slope_atr`: (SMA(20) of closes at the decision bar − SMA(20) five bars
+  earlier) ÷ ATR(14), positive when it slopes in the trade's direction.
+
+ATR(14) is the simple mean of the last 14 true ranges, each max(high, previous
+close) − min(low, previous close). A trade has no features, with the reason, when
+fewer than 25 bars are available, a bar lacks mid prices, the decision bar lacks a
+bid or ask, or ATR is zero. A lookback that spans a gap other than a market
+closure is flagged.
+
+**Groups.** For each feature, a run's trades that have it are split into terciles
+by nearest rank. `low` is at or below the first cut, `mid` above it and at or below
+the second, and `high` above the second. With fewer than three such trades there
+is one group, `all`. Trades without the feature are their own `missing` group.
+Each group has:
+- its trade count, with wins, losses and break-even;
+- realized P&L summed and its mean;
+- its realized losses;
+- its share of the run's trades and of the run's realized losses (loss
+  concentration).
+
+Realized P&L is Trader's, after the spread the fills paid; no other cost is
+recorded. Runs are windows, and the cuts are each run's own, so the cuts differ
+between windows and are reported. Positions still open at the end have no result
+and are counted but not grouped.
+
+Reference case: the AUD/USD H1 baseline and fixed-trail test windows, 2015 to
+2018, are all measured. Each one's training-window history and test window match
+their recorded fingerprints, and every trade has features. No group stands out in
+every window.

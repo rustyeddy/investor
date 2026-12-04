@@ -117,6 +117,8 @@ type Trade struct {
 	Exits      []Fill `json:"exits"` // more than one for partial closes
 	ExitCause  string `json:"exit_cause"`
 	Pairing    string `json:"pairing"`
+	// Request is the entry order's requested line, nil when the journal has none.
+	Request *Request `json:"entry_request,omitempty"`
 	// HoldSeconds is from the entry fill to the last exit fill, in simulated time.
 	HoldSeconds int64 `json:"hold_seconds"`
 	// Realized is the sum of the exits' P&L, nil when any is unknown.
@@ -129,6 +131,14 @@ type Trade struct {
 	Flags      []string   `json:"flags,omitempty"`
 }
 
+// Request is when and how an order was asked for. Trader stamps a strategy's
+// order with the opening time of the bar it decided on; the decision itself is
+// that bar's availability.
+type Request struct {
+	Time time.Time `json:"time"`
+	Type string    `json:"type,omitempty"` // market, limit, stop, ...
+}
+
 // Position is a position still open at the end of the run, with any partial
 // exits it had.
 type Position struct {
@@ -138,6 +148,7 @@ type Position struct {
 	Entry      Fill       `json:"entry"`
 	Exits      []Fill     `json:"exits,omitempty"`
 	Pairing    string     `json:"pairing,omitempty"`
+	Request    *Request   `json:"entry_request,omitempty"`
 	Realized   *wfa.Money `json:"realized,omitempty"` // of the partial exits
 	Flags      []string   `json:"flags,omitempty"`
 }
@@ -335,6 +346,7 @@ type line struct {
 	State      string     `json:"state"`
 	Instrument string     `json:"instrument"`
 	Action     string     `json:"action"`
+	Type       string     `json:"type"`
 	Reason     string     `json:"reason"`
 	Direction  string     `json:"direction"`
 	Cause      string     `json:"cause"`
@@ -362,6 +374,7 @@ type assembler struct {
 	res      result
 	account  num.Currency
 	quotes   map[string]string // instrument -> quote currency, from the run's settings
+	requests map[int]Request   // order ordinal -> its requested line
 	inferred map[string]bool   // instruments whose quote currency was read from their name
 	open     []*open           // in the order they opened
 	half     num.Rate
@@ -377,7 +390,7 @@ type assembler struct {
 // reconciles them with resultJSON, Trader's result from run.json.
 func Assemble(events io.Reader, resultJSON json.RawMessage) Run {
 	a := &assembler{run: Run{Trades: []Trade{}, Open: []Position{}, Reconciliation: []Check{}},
-		quotes: map[string]string{}, inferred: map[string]bool{}}
+		quotes: map[string]string{}, inferred: map[string]bool{}, requests: map[int]Request{}}
 	a.half, _ = num.ParseRate("0.5")
 	if err := json.Unmarshal(resultJSON, &a.res); err != nil || len(resultJSON) == 0 {
 		a.issue("run.json has no readable result: %v", err)
@@ -418,6 +431,9 @@ func Assemble(events io.Reader, resultJSON json.RawMessage) Run {
 		}
 		last = l
 		a.stopMove(l)
+		if l.State == "requested" && l.Order != 0 {
+			a.requests[l.Order] = Request{Time: l.Time, Type: l.Type}
+		}
 		if l.State == "filled" {
 			a.fill(l)
 		}
@@ -427,7 +443,7 @@ func Assemble(events io.Reader, resultJSON json.RawMessage) Run {
 	}
 	for _, o := range a.open {
 		a.run.Open = append(a.run.Open, Position{Instrument: o.trade.Instrument, Side: o.trade.Side,
-			Units: o.remaining.String(), Entry: o.trade.Entry, Exits: o.trade.Exits, Pairing: o.trade.Pairing,
+			Units: o.remaining.String(), Entry: o.trade.Entry, Exits: o.trade.Exits, Pairing: o.trade.Pairing, Request: o.trade.Request,
 			Realized: sumPnL(o.trade.Exits, a.account), Flags: o.trade.Flags})
 	}
 	return a.finish(true)
@@ -484,6 +500,9 @@ func (a *assembler) opened(l line) {
 	}
 	o := &open{remaining: units, entryPx: px, costKnown: true}
 	o.trade = Trade{Instrument: l.Instrument, Side: l.Direction, Units: units.String(), Entry: fillOf(l), Exits: []Fill{}}
+	if r, ok := a.requests[l.Order]; ok && l.Order != 0 {
+		o.trade.Request = &r
+	}
 	if q := a.quoteOf(l.Instrument); q != "" {
 		if c, err := num.ParseCurrency(q); err == nil {
 			o.quote = c
