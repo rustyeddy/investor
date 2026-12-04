@@ -12,7 +12,7 @@ import (
 
 // WriteComparison writes c side by side: per window, each run's figures and
 // the difference, then what differs in the runs' setup, then the aggregate.
-func WriteComparison(w io.Writer, c Comparison) error {
+func WriteComparison(w io.Writer, c RunComparison) error {
 	p := &printer{w: w}
 	p.f("Run comparison v%d (ledger v%d)\n", c.Version, c.LedgerVersion)
 	p.f("  baseline %s: %d experiment(s), stops %s\n", c.Baseline.ID, len(c.Baseline.Experiments), c.Baseline.Stops)
@@ -30,9 +30,12 @@ func WriteComparison(w io.Writer, c Comparison) error {
 }
 
 func (p *printer) window(a Aligned) {
-	state := "comparable"
-	if !a.Comparable {
+	state := a.Comparability
+	switch a.Comparability {
+	case NotComparable:
 		state = "NOT COMPARABLE"
+	case Unverified:
+		state = "unverified: neither archive records " + strings.Join(a.Unverified, "; ")
 	}
 	p.f("\nWindow %s: %s\n", windowString(a.Window), state)
 	b, v, d := a.Baseline, a.Variant, a.Delta
@@ -49,16 +52,17 @@ func (p *printer) window(a Aligned) {
 	if b.Reconciled && v.Reconciled {
 		row("net return %", recorded(b.NetReturnPct), recorded(v.NetReturnPct), signed(d.NetReturnPct))
 		row("max drawdown % (equity)", recorded(b.MaxDrawdownPct), recorded(v.MaxDrawdownPct), signed(d.MaxDrawdownPct))
-		row("realized", money(b.Realized), money(v.Realized), signed(d.Realized))
-		row("unrealized at end", money(b.Unrealized), money(v.Unrealized), "")
-		row("closed trades", fmt.Sprint(b.Trades), fmt.Sprint(v.Trades), signedInt(d.Trades))
-		row("wins / losses / even", fmt.Sprintf("%d / %d / %d", b.Wins, b.Losses, b.BreakEven),
+		row("realized", moneyText(b.Realized), moneyText(v.Realized), signed(d.Realized))
+		row("unrealized at end", moneyText(b.Unrealized), moneyText(v.Unrealized), "")
+		row("closed positions", fmt.Sprint(b.Trades), fmt.Sprint(v.Trades), signedInt(d.Trades))
+		row("  wins / losses / even", fmt.Sprintf("%d / %d / %d", b.Wins, b.Losses, b.BreakEven),
 			fmt.Sprintf("%d / %d / %d", v.Wins, v.Losses, v.BreakEven), "")
+		row("close fills (Trader's trades)", fmt.Sprint(b.CloseFills), fmt.Sprint(v.CloseFills), "")
 		row("open at end", fmt.Sprint(b.OpenAtEnd), fmt.Sprint(v.OpenAtEnd), "")
 		row("units mean / median", b.Units.Mean+" / "+b.Units.Median, v.Units.Mean+" / "+v.Units.Median, "")
 		row("units min / max", b.Units.Min+" / "+b.Units.Max, v.Units.Min+" / "+v.Units.Max, "")
 		row("spread cost (est.)", spread(b), spread(v), "")
-		row("realized at mid (est.)", money(b.AtMid), money(v.AtMid), "")
+		row("realized at mid (est.)", moneyText(b.AtMid), moneyText(v.AtMid), "")
 		row("other costs", "none recorded", "none recorded", "")
 		for _, cause := range causes(b.Exits, v.Exits) {
 			row("exit: "+cause, exit(b.Exits, cause), exit(v.Exits, cause), "")
@@ -80,7 +84,8 @@ func (p *printer) window(a Aligned) {
 }
 
 func (p *printer) aggregate(ag *Aggregate) {
-	p.f("\nAggregate over %d windows\n  %s\n", ag.Windows, ag.Basis)
+	p.f("\nAggregate over %d comparable windows (%d unverified; %d not comparable, left out)\n  %s\n",
+		ag.Windows, ag.Unverified, ag.Excluded, ag.Basis)
 	for _, n := range ag.Notes {
 		p.f("  note: %s\n", n)
 	}
@@ -93,16 +98,25 @@ func (p *printer) aggregate(ag *Aggregate) {
 	}
 	row("", "baseline", "variant")
 	row("mean net return %", recorded(b.MeanNetReturnPct), recorded(v.MeanNetReturnPct))
-	row("windows with a gain", fmt.Sprint(b.WindowsWithProfit), fmt.Sprint(v.WindowsWithProfit))
+	row("windows with a gain", gains(b.WindowsWithProfit), gains(v.WindowsWithProfit))
+	row("returns / drawdowns recorded", fmt.Sprintf("%d / %d", b.ReturnsRecorded, b.DrawdownsRecorded),
+		fmt.Sprintf("%d / %d", v.ReturnsRecorded, v.DrawdownsRecorded))
 	row("worst max drawdown %", recorded(b.WorstDrawdownPct), recorded(v.WorstDrawdownPct))
-	row("closed trades", fmt.Sprint(b.Trades), fmt.Sprint(v.Trades))
-	row("realized", money(b.Realized), money(v.Realized))
+	row("closed positions", fmt.Sprint(b.Trades), fmt.Sprint(v.Trades))
+	row("realized", moneyText(b.Realized), moneyText(v.Realized))
 	row("spread cost (est.)", moneyList(b.Spread), moneyList(v.Spread))
 	row("amends requested / applied / refused", amends(b.StopMoves), amends(v.StopMoves))
 	row("trailing-stop moves", fmt.Sprint(b.StopMoves.Trailed), fmt.Sprint(v.StopMoves.Trailed))
 	if p.err == nil {
 		p.err = tw.Flush()
 	}
+}
+
+func gains(n *int) string {
+	if n == nil {
+		return "not recorded"
+	}
+	return fmt.Sprint(*n)
 }
 
 // recorded is s, or says Trader's result does not record it.
@@ -113,7 +127,7 @@ func recorded(s string) string {
 	return s
 }
 
-func money(m *wfa.Money) string {
+func moneyText(m *wfa.Money) string {
 	if m == nil {
 		return "-"
 	}
@@ -126,7 +140,7 @@ func moneyList(ms []wfa.Money) string {
 	}
 	parts := make([]string, len(ms))
 	for k := range ms {
-		parts[k] = money(&ms[k])
+		parts[k] = moneyText(&ms[k])
 	}
 	return strings.Join(parts, " + ")
 }
@@ -175,7 +189,7 @@ func causes(a, b []Exit) []string {
 func exit(xs []Exit, cause string) string {
 	for _, x := range xs {
 		if x.Cause == cause {
-			return fmt.Sprintf("%d, %s", x.Trades, money(x.Realized))
+			return fmt.Sprintf("%d, %s", x.Trades, moneyText(x.Realized))
 		}
 	}
 	return "0"

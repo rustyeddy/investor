@@ -312,13 +312,16 @@ aligns or a compared run does not reconcile. It never writes.
 - **Figures per run.** RunID and selected parameters; Trader's net return and
   maximum percentage drawdown of equity, as its result records them (`not
   recorded` for older runs, with no delta); realized and end-of-run unrealized
-  P&L; closed trades, wins, losses and break-even; positions open at the end; the
+  P&L; completed positions, and their wins, losses and break-even by realized
+  P&L; Trader's trade count, which is one per close fill (partial exits and
+  exits of positions still open included), labelled apart; positions open at the end; the
   entry size of every position opened (mean, median, minimum, maximum); closed
   trades and realized P&L by exit cause; stop moves.
 - **Costs.** The ledger's estimated spread cost (half the recorded spread × units)
   per quote currency, over the trades that record a spread, and the realized P&L
-  at mid (realized plus that estimate) when every closed trade has one in the
-  account currency. Spread is attributed separately because the fills are already
+  at mid (realized plus that estimate) only when the estimate covers all of it:
+  every closed trade has one in the account currency, and no position still open
+  at the end has a partial exit. Spread is attributed separately because the fills are already
   at bid or ask: realized P&L is after it. No other cost is recorded: Trader's
   journal has no commission or financing.
 - **Deltas** are variant minus baseline, exact decimals; percentages are in
@@ -329,14 +332,23 @@ aligns or a compared run does not reconcile. It never writes.
   and each execution setting in Trader's result, for the compared instrument
   only), `design` (stop rules, training window, grid, selection rule and the
   selected parameters) and `provenance` (Trader version and build, strategy
-  build). A window with a `limits` difference, or a run that does not reconcile,
-  is not comparable.
-- **Aggregate.** Over the windows where both runs reconcile: trades, realized P&L
-  and spread summed, the mean of the windows' net returns, windows with a gain,
-  the worst drawdown and the stop moves. Each window starts from its own capital,
+  build). Amounts are compared as decimals and settings as JSON with sorted keys,
+  so formatting is never a difference.
+- **Comparability.** A window is `not comparable` when a run does not reconcile
+  or a `limits` fact differs; `unverified` when nothing recorded differs but both
+  archives omit a fact that limits comparability (the out-of-sample data check,
+  Trader's execution settings or its price series), which `unverified` names, so
+  matching absences never read as parity; and `verified` otherwise.
+- **Aggregate.** Over the comparable (`verified` or `unverified`) windows, with
+  the number of each and of windows left out as not comparable: completed
+  positions, realized P&L and spread summed, and the stop moves. The mean net
+  return and windows with a gain are given only when every included window
+  records a net return, and the worst drawdown only when every one records a
+  drawdown; how many do is always shown. Each window starts from its own capital,
   so none of this is a compounded equity curve; the output says so and names the
   capital, or notes that it differs between windows.
 
 Reference case: the AUD/USD H1 baseline and the fixed 10-pip trail
 (`investor portfolio compare mrv-audusd-h1-roll1 mrv-audusd-h1-stops-fixed`) align
-in all four windows, 2015 to 2018, with only design and provenance differences.
+in all four windows, 2015 to 2018, all `verified`, with only design and
+provenance differences.

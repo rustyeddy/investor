@@ -18,6 +18,19 @@ import (
 // changes meaning or is removed.
 const CompareVersion = 1
 
+// How far two aligned windows can be compared.
+const (
+	// Verified: both runs reconcile, every setup fact that limits comparability
+	// is recorded on both sides, and none differs.
+	Verified = "verified"
+	// Unverified: nothing recorded differs, but both sides omit a fact (Unverified
+	// names it), so parity is not confirmed.
+	Unverified = "unverified"
+	// NotComparable: a run does not reconcile, or a fact that limits
+	// comparability differs.
+	NotComparable = "not comparable"
+)
+
 // Kinds of difference between two aligned windows.
 const (
 	// Limits is a difference that limits comparability: the runs did not see
@@ -32,8 +45,8 @@ const (
 // OtherCosts says what the comparison knows of costs besides the spread.
 const OtherCosts = "none recorded: Trader's journal records no commission or financing"
 
-// Comparison sets a variant beside a baseline, window by window.
-type Comparison struct {
+// RunComparison sets a variant beside a baseline, window by window.
+type RunComparison struct {
 	Version       int         `json:"compare_version"`
 	LedgerVersion int         `json:"ledger_version"`
 	Baseline      Side        `json:"baseline"`
@@ -66,9 +79,11 @@ type Aligned struct {
 	Delta    Delta      `json:"delta"` // variant minus baseline; empty where either is unknown
 	// Differences are every recorded difference between the two runs' setup.
 	Differences []Difference `json:"differences"`
-	// Comparable is false when a difference limits comparability or either run
-	// was not reconciled.
-	Comparable bool `json:"comparable"`
+	// Comparability is Verified, Unverified or NotComparable.
+	Comparability string `json:"comparability"`
+	// Unverified names the facts neither archive records, so their parity is
+	// unknown.
+	Unverified []string `json:"unverified,omitempty"`
 }
 
 // Difference is one setting that differs between the two sides.
@@ -94,20 +109,26 @@ type Metrics struct {
 	MaxDrawdownPct string     `json:"max_drawdown_pct,omitempty"` // Trader's maximum percentage drawdown of equity
 	Realized       *wfa.Money `json:"realized,omitempty"`
 	Unrealized     *wfa.Money `json:"unrealized,omitempty"`
-	Trades         int        `json:"trades"` // closed
-	Wins           int        `json:"wins"`
-	Losses         int        `json:"losses"`
-	BreakEven      int        `json:"break_even"`
-	OpenAtEnd      int        `json:"open_at_end"`
-	Units          UnitStats  `json:"units"`
-	Exits          []Exit     `json:"exits"`
+	// Trades are completed positions, and Wins, Losses and BreakEven are of
+	// them, by the sign of their realized P&L.
+	Trades    int `json:"trades"`
+	Wins      int `json:"wins"`
+	Losses    int `json:"losses"`
+	BreakEven int `json:"break_even"`
+	// CloseFills is Trader's trade count: one per close fill, partial exits and
+	// exits of positions still open included.
+	CloseFills int       `json:"close_fills"`
+	OpenAtEnd  int       `json:"open_at_end"`
+	Units      UnitStats `json:"units"`
+	Exits      []Exit    `json:"exits"`
 	// Spread is the ledger's estimated spread cost per quote currency, over
 	// SpreadTrades closed trades; trades without a recorded spread are left out.
 	Spread       []wfa.Money `json:"spread_cost"`
 	SpreadTrades int         `json:"spread_trades"`
 	// AtMid is Realized plus the estimated spread: what the closed trades would
-	// have made at the mid price. Only when every closed trade has a spread and
-	// it is in the account currency.
+	// have made at the mid price. Only when the spread covers all of Realized:
+	// every closed trade has one, in the account currency, and no position still
+	// open at the end has a partial exit.
 	AtMid      *wfa.Money `json:"realized_at_mid,omitempty"`
 	OtherCosts string     `json:"other_costs"`
 	StopMoves  StopMoves  `json:"stop_moves"`
@@ -137,24 +158,32 @@ type Delta struct {
 	Trades         *int   `json:"trades,omitempty"`
 }
 
-// Aggregate sums the windows both sides ran and reconciled. Each window starts
-// from its own capital, so this is not a compounded equity curve: Basis says so.
+// Aggregate sums the windows that are comparable (Verified or Unverified).
+// Each window starts from its own capital, so this is not a compounded equity
+// curve: Basis says so.
 type Aggregate struct {
-	Windows  int      `json:"windows"`
-	Basis    string   `json:"basis"`
-	Baseline Totals   `json:"baseline"`
-	Variant  Totals   `json:"variant"`
-	Notes    []string `json:"notes,omitempty"`
+	Windows    int      `json:"windows"`
+	Unverified int      `json:"unverified_windows"` // included, with parity not confirmed
+	Excluded   int      `json:"excluded_windows"`   // aligned but not comparable
+	Basis      string   `json:"basis"`
+	Baseline   Totals   `json:"baseline"`
+	Variant    Totals   `json:"variant"`
+	Notes      []string `json:"notes,omitempty"`
 }
 
 // Totals are one side's figures over the aggregated windows.
+// The mean return, windows with a gain and worst drawdown are given only when
+// every aggregated window records them; ReturnsRecorded and DrawdownsRecorded
+// say how many do.
 type Totals struct {
 	Trades            int         `json:"trades"`
 	Realized          *wfa.Money  `json:"realized,omitempty"`
-	MeanNetReturnPct  string      `json:"mean_net_return_pct,omitempty"`
-	WorstDrawdownPct  string      `json:"worst_max_drawdown_pct,omitempty"`
 	Spread            []wfa.Money `json:"spread_cost"`
-	WindowsWithProfit int         `json:"windows_with_profit"`
+	ReturnsRecorded   int         `json:"returns_recorded"`
+	MeanNetReturnPct  string      `json:"mean_net_return_pct,omitempty"`
+	WindowsWithProfit *int        `json:"windows_with_profit,omitempty"`
+	DrawdownsRecorded int         `json:"drawdowns_recorded"`
+	WorstDrawdownPct  string      `json:"worst_max_drawdown_pct,omitempty"`
 	StopMoves         StopMoves   `json:"stop_moves"`
 }
 
@@ -183,28 +212,28 @@ func Resolve(all []portfolio.Experiment, id string) ([]portfolio.Experiment, err
 
 // Compare aligns the out-of-sample runs of baseline and variant (each an
 // experiment or a rolling experiment) by test window and compares them.
-func Compare(repo *portfolio.Repo, baseline, variant string) (Comparison, error) {
+func Compare(repo *portfolio.Repo, baseline, variant string) (RunComparison, error) {
 	all, err := repo.List()
 	if err != nil {
-		return Comparison{}, err
+		return RunComparison{}, err
 	}
 	base, err := Resolve(all, baseline)
 	if err != nil {
-		return Comparison{}, err
+		return RunComparison{}, err
 	}
 	vari, err := Resolve(all, variant)
 	if err != nil {
-		return Comparison{}, err
+		return RunComparison{}, err
 	}
 	bw, err := byWindow(base)
 	if err != nil {
-		return Comparison{}, err
+		return RunComparison{}, err
 	}
 	vw, err := byWindow(vari)
 	if err != nil {
-		return Comparison{}, err
+		return RunComparison{}, err
 	}
-	c := Comparison{Version: CompareVersion, LedgerVersion: Version,
+	c := RunComparison{Version: CompareVersion, LedgerVersion: Version,
 		Baseline: side(baseline, base), Variant: side(variant, vari), Windows: []Aligned{}, Unmatched: []Unmatched{}}
 	keys := slices.Collect(maps.Keys(bw))
 	for k := range vw {
@@ -229,7 +258,7 @@ func Compare(repo *portfolio.Repo, baseline, variant string) (Comparison, error)
 		default:
 			a, err := align(repo, b, v)
 			if err != nil {
-				return Comparison{}, err
+				return RunComparison{}, err
 			}
 			c.Windows = append(c.Windows, a)
 		}
@@ -240,7 +269,7 @@ func Compare(repo *portfolio.Repo, baseline, variant string) (Comparison, error)
 
 // CompareVerdict is nil when at least one window is aligned and every aligned
 // run reconciles with Trader.
-func CompareVerdict(c Comparison) error {
+func CompareVerdict(c RunComparison) error {
 	if len(c.Windows) == 0 {
 		return fmt.Errorf("ledger: %s and %s share no test window", c.Baseline.ID, c.Variant.ID)
 	}
@@ -326,8 +355,16 @@ func align(repo *portfolio.Repo, b, v portfolio.Experiment) (Aligned, error) {
 		return a, err
 	}
 	a.Differences = differences(b, v, bres, vres)
-	a.Comparable = a.Baseline.Reconciled && a.Variant.Reconciled &&
-		!slices.ContainsFunc(a.Differences, func(d Difference) bool { return d.Kind == Limits })
+	a.Unverified = unverified(b.Report(), v.Report(), bres, vres)
+	switch {
+	case !a.Baseline.Reconciled || !a.Variant.Reconciled ||
+		slices.ContainsFunc(a.Differences, func(d Difference) bool { return d.Kind == Limits }):
+		a.Comparability = NotComparable
+	case len(a.Unverified) > 0:
+		a.Comparability = Unverified
+	default:
+		a.Comparability = Verified
+	}
 	a.Delta = delta(a.Baseline, a.Variant)
 	return a, nil
 }
@@ -344,7 +381,7 @@ func metrics(repo *portfolio.Repo, e portfolio.Experiment) (Metrics, *compareRes
 		return m, nil, nil
 	}
 	m.RunID, m.Params = pr.RunID, pr.Params
-	l, err := Build(repo, e.ID, pr.RunID)
+	l, err := build(repo, e, []string{pr.RunID})
 	if err != nil {
 		return m, nil, err
 	}
@@ -368,15 +405,38 @@ func metrics(repo *portfolio.Repo, e portfolio.Experiment) (Metrics, *compareRes
 		m.Issues = []string{"run.json result does not parse: " + err.Error()}
 		return m, nil, nil
 	}
+	runFigures(&m, run, res)
+	return m, &res, nil
+}
+
+// runFigures fills m from a reconciled run's ledger and Trader's result.
+func runFigures(m *Metrics, run Run, res compareResult) {
 	m.Reconciled = true
-	m.InitialBalance, m.Realized, m.Unrealized = &res.InitialBalance, &res.Realized, res.Unrealized
+	m.StopMoves = run.StopMoves
+	ib, realized := res.InitialBalance, res.Realized
+	m.InitialBalance, m.Realized, m.Unrealized = &ib, &realized, res.Unrealized
 	if res.NetReturnPct != nil {
 		m.NetReturnPct = canonical(*res.NetReturnPct)
 	}
 	if res.MaxPercentDrawdown != nil {
 		m.MaxDrawdownPct = canonical(res.MaxPercentDrawdown.Pct)
 	}
-	m.Trades, m.Wins, m.Losses, m.BreakEven, m.OpenAtEnd = len(run.Trades), res.Wins, res.Losses, res.BreakEven, len(run.Open)
+	m.Trades, m.CloseFills, m.OpenAtEnd = len(run.Trades), res.Trades, len(run.Open)
+	for _, t := range run.Trades {
+		r, ok := new(big.Rat), false
+		if t.Realized != nil {
+			r, ok = r.SetString(t.Realized.Amount)
+		}
+		switch {
+		case !ok:
+		case r.Sign() > 0:
+			m.Wins++
+		case r.Sign() < 0:
+			m.Losses++
+		default:
+			m.BreakEven++
+		}
+	}
 	m.Units = unitStats(run)
 	m.Exits = exits(run)
 	spread := map[string]*big.Rat{}
@@ -388,7 +448,8 @@ func metrics(repo *portfolio.Repo, e portfolio.Experiment) (Metrics, *compareRes
 		addTo(spread, *t.SpreadCost)
 	}
 	m.Spread = moneys(spread)
-	if m.SpreadTrades == m.Trades && len(m.Spread) <= 1 && m.Realized != nil {
+	partial := slices.ContainsFunc(run.Open, func(p Position) bool { return len(p.Exits) > 0 })
+	if m.SpreadTrades == m.Trades && !partial && len(m.Spread) <= 1 && m.Realized != nil {
 		cost := wfa.Money{Amount: "0", Currency: run.AccountCurrency}
 		if len(m.Spread) == 1 {
 			cost = m.Spread[0]
@@ -401,7 +462,6 @@ func metrics(repo *portfolio.Repo, e portfolio.Experiment) (Metrics, *compareRes
 			m.AtMid = &mid
 		}
 	}
-	return m, &res, nil
 }
 
 func unitStats(run Run) UnitStats {
@@ -482,8 +542,8 @@ func differences(b, v portfolio.Experiment, bres, vres *compareResult) []Differe
 	diff(Limits, "data.complete", fmt.Sprint(bd.Complete), fmt.Sprint(vd.Complete))
 	diff(Limits, "data.gaps", fmt.Sprint(bd.Gaps), fmt.Sprint(vd.Gaps))
 	if bres != nil && vres != nil {
-		diff(Limits, "initial_balance", bres.InitialBalance.Amount+" "+bres.InitialBalance.Currency,
-			vres.InitialBalance.Amount+" "+vres.InitialBalance.Currency)
+		diff(Limits, "initial_balance", canonical(bres.InitialBalance.Amount)+" "+bres.InitialBalance.Currency,
+			canonical(vres.InitialBalance.Amount)+" "+vres.InitialBalance.Currency)
 		diff(Limits, "bars", fmt.Sprint(bres.Bars), fmt.Sprint(vres.Bars))
 		diff(Limits, "price_series", compact(bres.PriceSeries), compact(vres.PriceSeries))
 		for _, k := range slices.Sorted(maps.Keys(union(bres.Settings, vres.Settings))) {
@@ -508,6 +568,28 @@ func differences(b, v portfolio.Experiment, bres, vres *compareResult) []Differe
 		diff(Provenance, k, br.Provenance[k], vr.Provenance[k])
 	}
 	return out
+}
+
+// unverified names the facts that limit comparability and that neither side
+// records, so that matching "not recorded" never reads as confirmed parity.
+func unverified(br, vr wfa.Report, bres, vres *compareResult) []string {
+	var out []string
+	if !hasDataCheck(br) && !hasDataCheck(vr) {
+		out = append(out, "out-of-sample data check (source, fingerprint, bars, gaps)")
+	}
+	if bres != nil && vres != nil {
+		if bres.Settings == nil && vres.Settings == nil {
+			out = append(out, "execution settings")
+		}
+		if bres.PriceSeries == nil && vres.PriceSeries == nil {
+			out = append(out, "Trader's price series")
+		}
+	}
+	return out
+}
+
+func hasDataCheck(r wfa.Report) bool {
+	return slices.ContainsFunc(r.Data, func(d wfa.DataCheck) bool { return d.Phase == wfa.PhaseTest })
 }
 
 // dataCheck is the report's data check of the out-of-sample window.
@@ -555,7 +637,8 @@ func union(a, b map[string]json.RawMessage) map[string]bool {
 	return out
 }
 
-// compact is v as compact JSON, so formatting never reads as a difference.
+// compact is v as compact JSON with object keys sorted, so neither formatting
+// nor key order reads as a difference. Numbers keep their exact text.
 func compact(v any) string {
 	raw, ok := v.(json.RawMessage)
 	if !ok {
@@ -564,11 +647,17 @@ func compact(v any) string {
 			return fmt.Sprintf("%v", v)
 		}
 	}
-	var buf bytes.Buffer
-	if err := json.Compact(&buf, raw); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var x any
+	if err := dec.Decode(&x); err != nil {
 		return string(raw)
 	}
-	return buf.String()
+	out, err := json.Marshal(x) // maps marshal with sorted keys
+	if err != nil {
+		return string(raw)
+	}
+	return string(out)
 }
 
 func windowString(w wfa.Window) string {
@@ -592,18 +681,23 @@ func delta(b, v Metrics) Delta {
 	return d
 }
 
-// aggregate totals the windows where both runs reconcile.
+// aggregate totals the comparable windows.
 func aggregate(ws []Aligned) *Aggregate {
 	var used []Aligned
+	unverifiedWindows := 0
 	for _, w := range ws {
-		if w.Baseline.Reconciled && w.Variant.Reconciled {
+		switch w.Comparability {
+		case Verified:
 			used = append(used, w)
+		case Unverified:
+			used = append(used, w)
+			unverifiedWindows++
 		}
 	}
 	if len(used) == 0 {
 		return nil
 	}
-	ag := &Aggregate{Windows: len(used),
+	ag := &Aggregate{Windows: len(used), Unverified: unverifiedWindows, Excluded: len(ws) - len(used),
 		Basis: "Each window starts from its own initial capital. Trades, realized P&L and spread are summed over the " +
 			"windows and the net return is the mean of the windows' returns; none of this is a compounded equity curve."}
 	capital := map[string]bool{}
@@ -624,8 +718,22 @@ func aggregate(ws []Aligned) *Aggregate {
 	}
 	ag.Baseline = totals(used, func(w Aligned) Metrics { return w.Baseline })
 	ag.Variant = totals(used, func(w Aligned) Metrics { return w.Variant })
-	if len(used) < len(ws) {
-		ag.Notes = append(ag.Notes, fmt.Sprintf("%d aligned windows are left out: a run does not reconcile", len(ws)-len(used)))
+	if ag.Excluded > 0 {
+		ag.Notes = append(ag.Notes, fmt.Sprintf("%d of %d aligned windows are left out as not comparable", ag.Excluded, len(ws)))
+	}
+	if ag.Unverified > 0 {
+		ag.Notes = append(ag.Notes, fmt.Sprintf("%d included windows are unverified: both archives omit facts that limit comparability", ag.Unverified))
+	}
+	for _, side := range []struct {
+		name string
+		t    Totals
+	}{{"baseline", ag.Baseline}, {"variant", ag.Variant}} {
+		if side.t.ReturnsRecorded < len(used) {
+			ag.Notes = append(ag.Notes, fmt.Sprintf("the %s records a net return in %d of %d windows: no mean return or windows with a gain", side.name, side.t.ReturnsRecorded, len(used)))
+		}
+		if side.t.DrawdownsRecorded < len(used) {
+			ag.Notes = append(ag.Notes, fmt.Sprintf("the %s records a drawdown in %d of %d windows: no worst drawdown", side.name, side.t.DrawdownsRecorded, len(used)))
+		}
 	}
 	return ag
 }
@@ -634,7 +742,7 @@ func totals(ws []Aligned, pick func(Aligned) Metrics) Totals {
 	t := Totals{}
 	realized, spread := map[string]*big.Rat{}, map[string]*big.Rat{}
 	mean := new(big.Rat)
-	means := 0
+	gains := 0
 	var worst *big.Rat
 	for _, w := range ws {
 		m := pick(w)
@@ -647,13 +755,16 @@ func totals(ws []Aligned, pick func(Aligned) Metrics) Totals {
 		}
 		if r, ok := new(big.Rat).SetString(m.NetReturnPct); ok && m.NetReturnPct != "" {
 			mean.Add(mean, r)
-			means++
+			t.ReturnsRecorded++
 			if r.Sign() > 0 {
-				t.WindowsWithProfit++
+				gains++
 			}
 		}
-		if r, ok := new(big.Rat).SetString(m.MaxDrawdownPct); ok && m.MaxDrawdownPct != "" && (worst == nil || r.Cmp(worst) > 0) {
-			worst = r
+		if r, ok := new(big.Rat).SetString(m.MaxDrawdownPct); ok && m.MaxDrawdownPct != "" {
+			t.DrawdownsRecorded++
+			if worst == nil || r.Cmp(worst) > 0 {
+				worst = r
+			}
 		}
 		t.StopMoves.AmendsRequested += m.StopMoves.AmendsRequested
 		t.StopMoves.AmendsApplied += m.StopMoves.AmendsApplied
@@ -664,10 +775,11 @@ func totals(ws []Aligned, pick func(Aligned) Metrics) Totals {
 		t.Realized = &ms[0]
 	}
 	t.Spread = moneys(spread)
-	if means == len(ws) {
-		t.MeanNetReturnPct = trim(mean.Quo(mean, big.NewRat(int64(means), 1)).FloatString(8))
+	if t.ReturnsRecorded == len(ws) {
+		t.MeanNetReturnPct = trim(mean.Quo(mean, big.NewRat(int64(len(ws)), 1)).FloatString(8))
+		t.WindowsWithProfit = &gains
 	}
-	if worst != nil {
+	if t.DrawdownsRecorded == len(ws) {
 		t.WorstDrawdownPct = ratString(worst)
 	}
 	return t
