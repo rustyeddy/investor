@@ -55,10 +55,14 @@ func pathFill(id string, k int, units, price string) Fill {
 	return Fill{ID: id, Time: at(k), Units: units, Price: price}
 }
 
+func fiveSeries(gaps []market.Gap) series {
+	bars, _ := fiveBars()
+	return series{instrument: "AUDUSD", bars: bars, gaps: gaps, end: at(6), quote: "USD"}
+}
+
 func trace(t *testing.T, side string, entry Fill, exits []Fill, closed bool, gaps []market.Gap) TradePath {
 	t.Helper()
-	bars, idx := fiveBars()
-	return tracePath(side, entry.Units, entry, exits, closed, bars, idx, gaps, at(6), "USD")
+	return tracePath(fiveSeries(gaps), "AUDUSD", side, entry.Units, entry, exits, closed)
 }
 
 // A long enters at bar 0's ask open and exits at bar 2's bid open: bars 0 and 1
@@ -155,12 +159,12 @@ func TestPathGroupsByOutcomeAndCause(t *testing.T) {
 	bars, _ := fiveBars()
 	win, loss := wfa.Money{Amount: "6.8", Currency: "USD"}, wfa.Money{Amount: "-9", Currency: "USD"}
 	run := Run{Window: wfa.Window{From: at(0), To: at(6)}, Trades: []Trade{
-		{Side: "long", Units: "1000", Entry: pathFill("a", 0, "1000", "1.00020"), Exits: []Fill{pathFill("ax", 2, "1000", "1.00700")}, ExitCause: "strategy", Realized: &win},
-		{Side: "short", Units: "1000", Entry: pathFill("b", 0, "1000", "1.00000"), Exits: []Fill{pathFill("bx", 2, "1000", "1.00900")}, ExitCause: "stop loss", Realized: &loss},
-		{Side: "long", Units: "1000", Entry: pathFill("c", 0, "1000", "1.00020"), Exits: []Fill{pathFill("cx", 3, "1000", "0.99600")}, ExitCause: "stop loss", Realized: &loss},
+		{Instrument: "AUDUSD", Side: "long", Units: "1000", Entry: pathFill("a", 0, "1000", "1.00020"), Exits: []Fill{pathFill("ax", 2, "1000", "1.00700")}, ExitCause: "strategy", Realized: &win},
+		{Instrument: "AUDUSD", Side: "short", Units: "1000", Entry: pathFill("b", 0, "1000", "1.00000"), Exits: []Fill{pathFill("bx", 2, "1000", "1.00900")}, ExitCause: "stop loss", Realized: &loss},
+		{Instrument: "AUDUSD", Side: "long", Units: "1000", Entry: pathFill("c", 0, "1000", "1.00020"), Exits: []Fill{pathFill("cx", 3, "1000", "0.99600")}, ExitCause: "stop loss", Realized: &loss},
 	}}
 	var rp RunPaths
-	measure(&rp, run, market.Bars{Bars: bars}, "USD")
+	measure(&rp, run, market.Bars{Instrument: "AUDUSD", Bars: bars}, "USD")
 	if !rp.Measured || len(rp.Trades) != 3 || rp.Trades[0].Outcome != Win || rp.Trades[2].Measured {
 		t.Fatalf("run = %+v", rp)
 	}
@@ -258,5 +262,75 @@ func TestBuildPathsNeedsAFingerprintedDataCheck(t *testing.T) {
 	p, err := BuildPaths(context.Background(), repo, "q-oos2015", fixtureSource(nil))
 	if err != nil || p.Runs[0].Measured || !strings.Contains(p.Runs[0].Issues[0], "no fingerprinted data check") {
 		t.Fatalf("paths = %v %+v", err, p.Runs)
+	}
+}
+
+// A partial exit with no bar leaves the whole trade unmeasured, closed or open.
+func TestEveryExitNeedsABar(t *testing.T) {
+	exits := []Fill{pathFill("x1", 3, "400", "0.99600"), pathFill("x2", 4, "600", "0.99700")}
+	tp := trace(t, "long", pathFill("e", 0, "1000", "1.00020"), exits, true, nil)
+	if tp.Measured || !slices.Contains(tp.Flags, FlagNoExitBar) || tp.MFE != nil || tp.ExitPrice != "" {
+		t.Fatalf("closed: %+v", tp)
+	}
+	tp = trace(t, "long", pathFill("e", 0, "1000", "1.00020"), exits[:1], false, nil)
+	if tp.Measured || !slices.Contains(tp.Flags, FlagNoExitBar) {
+		t.Fatalf("open: %+v", tp)
+	}
+}
+
+// An absent quote side is not a price of zero.
+func TestABarWithoutTheNeededSideIsNotMeasured(t *testing.T) {
+	s := fiveSeries(nil)
+	s.bars[1].Bid = marketdata.OHLC{} // mid-only for a long's exit side
+	tp := tracePath(s, "AUDUSD", "long", "1000", pathFill("e", 0, "1000", "1.00020"), []Fill{pathFill("x", 2, "1000", "1.00700")}, true)
+	if tp.Measured || tp.MAE != nil || !slices.Contains(tp.Flags, "the bar at 2015-01-05T01:00:00Z has no bid prices: not measured") {
+		t.Fatalf("missing bid: %+v", tp)
+	}
+	s = fiveSeries(nil)
+	s.bars[0].Ask = marketdata.OHLC{}
+	tp = tracePath(s, "AUDUSD", "long", "1000", pathFill("e", 0, "1000", "1.00020"), []Fill{pathFill("x", 2, "1000", "1.00700")}, true)
+	if tp.Measured || !slices.Contains(tp.Flags, "the bar at 2015-01-05T00:00:00Z has no ask prices: not measured") {
+		t.Fatalf("missing ask at entry: %+v", tp)
+	}
+}
+
+// A trade on another instrument is never measured against these bars.
+func TestAnotherInstrumentIsNotMeasured(t *testing.T) {
+	tp := tracePath(fiveSeries(nil), "USDCAD", "long", "1000", pathFill("e", 0, "1000", "1.00020"), []Fill{pathFill("x", 2, "1000", "1.00700")}, true)
+	if tp.Measured || tp.MFE != nil || !slices.Contains(tp.Flags, "instrument USDCAD, not the verified series' AUDUSD: not measured") {
+		t.Fatalf("path = %+v", tp)
+	}
+}
+
+// A fill stamped inside a bar is found in that bar and is never at its open;
+// an entry outside its bar's range on its side is flagged.
+func TestFillsInsideABarAndEntryRange(t *testing.T) {
+	half := pathFill("x", 1, "1000", "1.00500")
+	half.Time = at(1).Add(30 * time.Minute)
+	tp := trace(t, "long", pathFill("e", 0, "1000", "1.00020"), []Fill{half}, true, nil)
+	if !tp.Measured || tp.ExitAt != Inside || tp.BarsHeld != 1 || tp.MFEBound.Price != "0.0078" {
+		t.Fatalf("exit at 00:30: %+v", tp)
+	}
+	tp = trace(t, "long", pathFill("e", 0, "1000", "1.20000"), []Fill{pathFill("x", 2, "1000", "1.00700")}, true, nil)
+	if !slices.Contains(tp.Flags, FlagOffRange) || tp.EntryAt != Inside {
+		t.Fatalf("entry off range: %+v", tp)
+	}
+	// An ask entry at the ask's open is not flagged for the spread.
+	tp = trace(t, "long", pathFill("e", 0, "1000", "1.00020"), []Fill{pathFill("x", 2, "1000", "1.00700")}, true, nil)
+	if slices.Contains(tp.Flags, FlagOffRange) {
+		t.Fatalf("spread flagged: %+v", tp)
+	}
+}
+
+// The summary keeps an open position's warnings.
+func TestSummaryPrintsOpenPositionFlags(t *testing.T) {
+	open := trace(t, "long", pathFill("e", 0, "1000", "1.00500"), nil, false, nil)
+	rp := RunPaths{RunID: "run_x", Measured: true, Quote: "USD", Open: []TradePath{open}}
+	var out bytes.Buffer
+	if err := WritePathsSummary(&out, Paths{Runs: []RunPaths{rp}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "    "+FlagEntryInside) || !strings.Contains(out.String(), "(bounds ") {
+		t.Fatalf("summary:\n%s", out.String())
 	}
 }

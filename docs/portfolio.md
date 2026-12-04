@@ -384,9 +384,10 @@ measured.
 - Distances are price per unit, never negative. Money is the distance × the
   entry units, in the instrument's quote currency (from the run's settings, or
   read from the pair's name and noted for older runs).
-- A bar is stamped with its opening time and covers `[time, available_at)`. A
-  fill stamped with a bar's time at that bar's open, on its side, is `open`. Any
-  other fill is `inside` the bar. In the archived runs, entries and strategy
+- A bar is stamped with its opening time and covers `[time, available_at)`; a
+  fill belongs to the bar whose span holds its time. A fill stamped with exactly
+  the bar's time at that bar's open, on its side, is `open`. Any other fill is
+  `inside` the bar. In the archived runs, entries and strategy
   closes fill at an open, and stops fill inside a bar at the stop price (or at an
   open when the market gaps through it).
 - **MFE** and **MAE** are the best and worst excursion over the bars held whole
@@ -403,10 +404,13 @@ measured.
 - **Hold** is from the entry fill to the last exit fill, in seconds, with the
   number of bars held whole.
 
-**Flags.** A fill with no bar at its time leaves the trade not measured. An entry
-or exit inside its bar, entry and exit in one bar, partial exits, a fill outside
-its bar's range on the exit side, and a gap in the bars during the hold are
-flagged. A closure gap is the market being shut; any other gap means excursions
+**Flags.** These leave a trade not measured, with the reason: any fill, partial
+exits included, that falls in no bar; a bar it reads with no prices on the side
+needed (an absent side is never read as zero); and a trade on another instrument
+than the verified series. An entry or exit inside its bar, entry and exit in one
+bar, partial exits, a fill outside its bar's range on its own side (ask for
+buying, bid for selling, so the spread is not flagged), and a gap in the bars
+during the hold are flagged. A closure gap is the market being shut; any other gap means excursions
 may be understated. Positions still open at the end are kept apart, measured to
 the last bar, with no exit, captured or giveback.
 

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"math/big"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -155,7 +156,7 @@ const (
 	FlagExitInside  = "exit inside its bar: that bar's range is in the bounds only"
 	FlagSameBar     = "entry and exit in the same bar"
 	FlagPartial     = "partial exits: the exit price is the units-weighted mean and money uses the entry units"
-	FlagOffRange    = "a fill price is outside its bar's range on the exit side"
+	FlagOffRange    = "a fill price is outside its bar's range on its side (ask for buying, bid for selling)"
 	FlagOpen        = "open at the end: excursions run to the last bar"
 )
 
@@ -298,22 +299,18 @@ func quoteCurrency(e portfolio.Experiment, run Run, instrument string) (string, 
 // measure fills rp from the run's trades and its verified bars.
 func measure(rp *RunPaths, run Run, bars market.Bars, quote string) {
 	rp.Measured, rp.Quote = true, quote
-	byTime := make(map[time.Time]int, len(bars.Bars))
-	for k, b := range bars.Bars {
-		byTime[b.Time.UTC()] = k
-	}
-	end := run.Window.To
+	s := series{instrument: bars.Instrument, bars: bars.Bars, gaps: bars.Coverage.Gaps, end: run.Window.To, quote: quote}
 	if n := len(bars.Bars); n > 0 {
-		end = bars.Bars[n-1].AvailableAt
+		s.end = bars.Bars[n-1].AvailableAt
 	}
 	for _, t := range run.Trades {
-		tp := tracePath(t.Side, t.Units, t.Entry, t.Exits, true, bars.Bars, byTime, bars.Coverage.Gaps, end, quote)
+		tp := tracePath(s, t.Instrument, t.Side, t.Units, t.Entry, t.Exits, true)
 		tp.ExitCause = t.ExitCause
 		tp.Outcome = outcomeOf(t.Realized)
 		rp.Trades = append(rp.Trades, tp)
 	}
 	for _, o := range run.Open {
-		tp := tracePath(o.Side, o.Entry.Units, o.Entry, o.Exits, false, bars.Bars, byTime, bars.Coverage.Gaps, end, quote)
+		tp := tracePath(s, o.Instrument, o.Side, o.Entry.Units, o.Entry, o.Exits, false)
 		tp.Outcome = OpenAtEnd
 		rp.Open = append(rp.Open, tp)
 	}
@@ -376,54 +373,92 @@ func (x *extremes) add(hi, lo *big.Rat) {
 
 func (x *extremes) point(p *big.Rat) { x.add(p, p) }
 
-// tracePath measures one position from its entry to its last exit, or, when
-// closed is false, to the end of the bars.
-func tracePath(sideName, units string, entry Fill, exits []Fill, closed bool, bars []marketdata.Bar,
-	byTime map[time.Time]int, gaps []market.Gap, end time.Time, quote string) TradePath {
+// series is the verified bars of one instrument and window.
+type series struct {
+	instrument string
+	bars       []marketdata.Bar
+	gaps       []market.Gap
+	end        time.Time // the end of the last bar
+	quote      string
+}
+
+// find is the bar whose span [time, available_at) holds t.
+func (s series) find(t time.Time) (int, bool) {
+	k := sort.Search(len(s.bars), func(k int) bool { return s.bars[k].Time.After(t) }) - 1
+	if k < 0 || !t.Before(s.bars[k].AvailableAt) {
+		return 0, false
+	}
+	return k, true
+}
+
+// unmeasured marks tp as not measured, with why.
+func unmeasured(tp TradePath, flag string) TradePath {
+	tp.Measured = false
+	addFlag(&tp, flag)
+	return tp
+}
+
+// tracePath measures one position of instrument from its entry to its last
+// exit, or, when closed is false, to the end of the bars.
+func tracePath(s series, instrument, sideName, units string, entry Fill, exits []Fill, closed bool) TradePath {
 	long := sideName == "long"
+	bars := s.bars
 	tp := TradePath{Entry: entry.ID, Side: sideName, Units: units, EntryTime: entry.Time, EntryPrice: entry.Price, Measured: true}
 	if closed && len(exits) > 0 {
 		tp.ExitTime = exits[len(exits)-1].Time
 	} else {
-		tp.ExitTime = end
+		tp.ExitTime = s.end
 		tp.Flags = append(tp.Flags, FlagOpen)
 	}
 	tp.HoldSeconds = int64(tp.ExitTime.Sub(tp.EntryTime) / time.Second)
 	if closed && len(exits) > 1 {
 		tp.Flags = append(tp.Flags, FlagPartial)
 	}
+	if !strings.EqualFold(instrument, s.instrument) {
+		return unmeasured(tp, fmt.Sprintf("instrument %s, not the verified series' %s: not measured", instrument, s.instrument))
+	}
 	entryPx, unitsR := rat(entry.Price), rat(units)
 	if entryPx == nil || unitsR == nil {
-		tp.Measured = false
-		tp.Flags = append(tp.Flags, fmt.Sprintf("entry price %q or units %q is not a decimal: not measured", entry.Price, units))
-		return tp
+		return unmeasured(tp, fmt.Sprintf("entry price %q or units %q is not a decimal: not measured", entry.Price, units))
 	}
-	ei, ok := byTime[entry.Time.UTC()]
+	ei, ok := s.find(entry.Time)
 	if !ok {
-		tp.Measured = false
-		tp.Flags = append(tp.Flags, FlagNoEntryBar)
-		return tp
+		return unmeasured(tp, FlagNoEntryBar)
+	}
+	es := entrySide(bars[ei], long)
+	if es.IsZero() {
+		return unmeasured(tp, noSide(bars[ei], long, true))
 	}
 	tp.EntryAt = Inside
-	if eb := entrySide(bars[ei], long); priceRat(eb.Open).Cmp(entryPx) == 0 {
+	if bars[ei].Time.Equal(entry.Time) && priceRat(es.Open).Cmp(entryPx) == 0 {
 		tp.EntryAt = AtOpen
 	}
 	if tp.EntryAt == Inside {
 		tp.Flags = append(tp.Flags, FlagEntryInside)
 	}
+	if entryPx.Cmp(priceRat(es.High)) > 0 || entryPx.Cmp(priceRat(es.Low)) < 0 {
+		addFlag(&tp, FlagOffRange)
+	}
+	// Every exit, partial ones included, must fall in a bar.
+	exitBar := make([]int, len(exits))
+	for k, x := range exits {
+		i, ok := s.find(x.Time)
+		if !ok {
+			return unmeasured(tp, FlagNoExitBar)
+		}
+		if rat(x.Price) == nil || rat(x.Units) == nil {
+			return unmeasured(tp, fmt.Sprintf("exit %s has price %q and units %q: not measured", x.ID, x.Price, x.Units))
+		}
+		exitBar[k] = i
+	}
 	// The last bar held: the exit's bar, or the last bar for an open position.
 	xi := len(bars) - 1
 	if closed && len(exits) > 0 {
 		last := exits[len(exits)-1]
-		i, ok := byTime[last.Time.UTC()]
-		if !ok {
-			tp.Measured = false
-			tp.Flags = append(tp.Flags, FlagNoExitBar)
-			return tp
-		}
-		xi = i
+		xi = exitBar[len(exits)-1]
+		xs := exitSide(bars[xi], long)
 		tp.ExitAt = Inside
-		if priceRat(exitSide(bars[xi], long).Open).Cmp(rat(last.Price)) == 0 {
+		if !xs.IsZero() && bars[xi].Time.Equal(last.Time) && priceRat(xs.Open).Cmp(rat(last.Price)) == 0 {
 			tp.ExitAt = AtOpen
 		}
 		if tp.ExitAt == Inside {
@@ -431,6 +466,18 @@ func tracePath(sideName, units string, entry Fill, exits []Fill, closed bool, ba
 		}
 		if xi == ei {
 			tp.Flags = append(tp.Flags, FlagSameBar)
+		}
+	}
+	// A bar the path reads must quote the exit side; an absent side is not a
+	// price of zero.
+	for k := ei; k <= xi && k < len(bars); k++ {
+		if exitSide(bars[k], long).IsZero() {
+			return unmeasured(tp, noSide(bars[k], long, false))
+		}
+	}
+	for _, k := range exitBar {
+		if exitSide(bars[k], long).IsZero() {
+			return unmeasured(tp, noSide(bars[k], long, false))
 		}
 	}
 
@@ -456,20 +503,15 @@ func tracePath(sideName, units string, entry Fill, exits []Fill, closed bool, ba
 	}
 	// Every exit fill is a price the position actually traded at.
 	exitUnits, exitValue := new(big.Rat), new(big.Rat)
-	for _, x := range exits {
+	for k, x := range exits {
 		px, u := rat(x.Price), rat(x.Units)
-		if px == nil || u == nil {
-			continue
-		}
 		core.point(px)
 		bound.point(px)
 		exitUnits.Add(exitUnits, u)
 		exitValue.Add(exitValue, new(big.Rat).Mul(px, u))
-		if i, ok := byTime[x.Time.UTC()]; ok {
-			s := exitSide(bars[i], long)
-			if px.Cmp(priceRat(s.High)) > 0 || px.Cmp(priceRat(s.Low)) < 0 {
-				addFlag(&tp, FlagOffRange)
-			}
+		xs := exitSide(bars[exitBar[k]], long)
+		if px.Cmp(priceRat(xs.High)) > 0 || px.Cmp(priceRat(xs.Low)) < 0 {
+			addFlag(&tp, FlagOffRange)
 		}
 	}
 	fav := func(x extremes) *big.Rat { // best distance, never negative
@@ -494,7 +536,7 @@ func tracePath(sideName, units string, entry Fill, exits []Fill, closed bool, ba
 		if r == nil {
 			return nil
 		}
-		return &Excursion{Price: ratString(r), Money: wfa.Money{Amount: ratString(new(big.Rat).Mul(r, unitsR)), Currency: quote}}
+		return &Excursion{Price: ratString(r), Money: wfa.Money{Amount: ratString(new(big.Rat).Mul(r, unitsR)), Currency: s.quote}}
 	}
 	tp.MFE, tp.MAE = ex(fav(core)), ex(adv(core))
 	partial := tp.EntryAt == Inside || (closed && tp.ExitAt == Inside)
@@ -513,7 +555,7 @@ func tracePath(sideName, units string, entry Fill, exits []Fill, closed bool, ba
 			tp.Giveback = ex(new(big.Rat).Sub(m, captured))
 		}
 	}
-	for _, g := range gaps {
+	for _, g := range s.gaps {
 		if g.Start.Before(tp.ExitTime) && g.End.After(tp.EntryTime) {
 			if g.Kind == "closure" {
 				addFlag(&tp, "market closure during the hold")
@@ -523,6 +565,15 @@ func tracePath(sideName, units string, entry Fill, exits []Fill, closed bool, ba
 		}
 	}
 	return tp
+}
+
+// noSide says which bar lacks the quotes the path needs.
+func noSide(b marketdata.Bar, long, entry bool) string {
+	name := "bid"
+	if long == entry {
+		name = "ask"
+	}
+	return fmt.Sprintf("the bar at %s has no %s prices: not measured", b.Time.UTC().Format(time.RFC3339), name)
 }
 
 func nonNegative(r *big.Rat) *big.Rat {

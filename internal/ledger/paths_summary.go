@@ -87,7 +87,16 @@ func (p *printer) pathRun(r RunPaths) {
 		if o.MFE != nil {
 			mfe, mae = o.MFE.Price, o.MAE.Price
 		}
-		p.f("  open at the end: %s %s from %s @ %s, MFE %s, MAE %s to the last bar\n", o.Side, o.Units,
-			o.EntryTime.Format(time.RFC3339), o.EntryPrice, mfe, mae)
+		bounds := ""
+		if o.MFEBound != nil {
+			bounds = fmt.Sprintf(" (bounds %s, %s)", o.MFEBound.Price, o.MAEBound.Price)
+		}
+		p.f("  open at the end: %s %s from %s @ %s, MFE %s, MAE %s to the last bar%s\n", o.Side, o.Units,
+			o.EntryTime.Format(time.RFC3339), o.EntryPrice, mfe, mae, bounds)
+		for _, f := range o.Flags {
+			if f != FlagOpen {
+				p.f("    %s\n", f)
+			}
+		}
 	}
 }
