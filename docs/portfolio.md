@@ -540,11 +540,15 @@ and margin are Trader's. A figure the archive does not record is listed under
 **One exception: realized P&L where Trader journaled none.** Trader writes a
 close's `pnl` only in a converted market (such as USD/CAD in a USD account). In a
 market quoted in the account currency (such as AUD/USD) its closes have none.
-There the realized P&L is the ledger's, (exit − entry) × units from the recorded
-fills, and it reconciles with Trader's realized total and win and loss counts
-before the run is analysed. Each trade's `realized_source` says which it is
-(`trader`, `fills` or `mixed`), and a run note counts the trades whose P&L came
-from the fills. Their risk multiples use it. `excess_loss` is always Trader's.
+There the realized P&L is the ledger's: the side-adjusted price change (exit −
+entry for a long, entry − exit for a short) × units, from the recorded fills. A
+run is analysed only when its realized total, all trades included, and its win
+and loss counts reconcile with Trader's; the reconciliation is per run, not per
+trade. Each trade's `realized_source` says which it is: `trader` (every exit
+journaled), `fills` (every exit from the fills) or `mixed` (exits of each kind).
+`realized_sources` counts each, and a run note states the counts when any P&L came
+from the fills. The risk multiples use these figures. `excess_loss` is always
+Trader's.
 
 **A planned risk of 1% is not a maximum loss.** Trader sizes an entry so that a
 stop-out at the requested stop would lose the planned risk (`risk_per_trade` of

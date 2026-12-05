@@ -74,9 +74,19 @@ type RunRisk struct {
 	// Unavailable names figures the archive does not record, with the reason;
 	// they are never reported as zero.
 	Unavailable []Unavailable `json:"unavailable,omitempty"`
+	// Sources counts the trades by where their realized P&L came from (see
+	// TradeRisk.RealizedSource).
+	Sources RealizedSources `json:"realized_sources"`
 	// Notes disclose figures that are not Trader's own records, such as
 	// realized P&L from the fills.
 	Notes []string `json:"notes,omitempty"`
+}
+
+// RealizedSources counts closed trades by the source of their realized P&L.
+type RealizedSources struct {
+	Trader int `json:"trader"`
+	Fills  int `json:"fills"`
+	Mixed  int `json:"mixed"`
 }
 
 // TradeRisk is one closed trade's planned and realized risk. A field the
@@ -105,8 +115,9 @@ type TradeRisk struct {
 	RiskAtFill   *wfa.Money `json:"risk_at_fill,omitempty"` // from the open fill
 	Realized     *wfa.Money `json:"realized,omitempty"`
 	// RealizedSource is where Realized came from: trader (journaled on every
-	// exit), fills (the ledger's, from the recorded fills, where Trader
-	// journaled none), or mixed.
+	// exit), fills (the ledger's side-adjusted price change × units from the
+	// recorded fills, on every exit, where Trader journaled none), or mixed
+	// (exits of each kind).
 	RealizedSource string `json:"realized_source,omitempty"`
 	// RiskMultiple is Realized ÷ PlannedRisk, to four places.
 	RiskMultiple string `json:"risk_multiple,omitempty"`
@@ -290,18 +301,23 @@ func AuditRisk(run Run, settings json.RawMessage, curve []wfa.EquityPoint, curve
 	if settings == nil {
 		rr.unavailable("settings", "run.json records no settings")
 	}
-	fromFills := 0
 	for _, t := range run.Trades {
 		tr := tradeRisk(t)
-		if tr.RealizedSource != "" && tr.RealizedSource != PnLFromTrader {
-			fromFills++
+		switch tr.RealizedSource {
+		case PnLFromTrader:
+			rr.Sources.Trader++
+		case PnLFromFills:
+			rr.Sources.Fills++
+		case RealizedMixed:
+			rr.Sources.Mixed++
 		}
 		rr.Trades = append(rr.Trades, tr)
 	}
-	if fromFills > 0 {
-		rr.Notes = append(rr.Notes, fmt.Sprintf("realized P&L of %d of %d trades is the ledger's, from their recorded fills "+
-			"((exit − entry) × units, in a market quoted in the account currency), because Trader journaled none; "+
-			"it reconciles with Trader's realized total, and their risk multiples use it", fromFills, len(rr.Trades)))
+	if s := rr.Sources; s.Fills+s.Mixed > 0 {
+		rr.Notes = append(rr.Notes, fmt.Sprintf("realized P&L of %d trades is Trader's journaled figure, %d the ledger's "+
+			"from the recorded fills (the side-adjusted price change × units, in a market quoted in the account currency) "+
+			"where Trader journaled none, and %d mixed, with exits of each kind; the risk multiples use these figures, "+
+			"and the run's realized total, all of them included, reconciles with Trader's", s.Trader, s.Fills, s.Mixed))
 	}
 	rr.sizing(run.orders)
 	rr.rejections(run.orders)

@@ -82,9 +82,14 @@ func TestRiskPerTradeFromTheJournal(t *testing.T) {
 	}
 	// The fixture journals no P&L, so both trades' realized P&L is the ledger's
 	// from their fills, labelled as such.
-	if long.RealizedSource != PnLFromFills || len(rr.Notes) != 1 ||
-		!strings.HasPrefix(rr.Notes[0], "realized P&L of 2 of 2 trades is the ledger's, from their recorded fills") {
-		t.Errorf("source %q, notes %q", long.RealizedSource, rr.Notes)
+	if long.RealizedSource != PnLFromFills || rr.Sources != (RealizedSources{Fills: 2}) || len(rr.Notes) != 1 ||
+		!strings.HasPrefix(rr.Notes[0], "realized P&L of 0 trades is Trader's journaled figure, 2 the ledger's from the recorded fills (the side-adjusted price change") ||
+		!strings.Contains(rr.Notes[0], "and 0 mixed, with exits of each kind") {
+		t.Errorf("source %q, sources %+v, notes %q", long.RealizedSource, rr.Sources, rr.Notes)
+	}
+	// The short's fill-based P&L is entry − exit: a profit.
+	if moneyText(rr.Trades[1].Realized) != "16 USD" {
+		t.Errorf("short realized %s", moneyText(rr.Trades[1].Realized))
 	}
 	short := rr.Trades[1]
 	if short.BindingLimit != "order_leverage" || short.RiskMultiple != "0.4" || short.ExcessLoss != nil || short.StopFromFill != "0.0052" {
@@ -279,7 +284,8 @@ func TestRiskJustOverPlan(t *testing.T) {
 		`{"seq":4,"time":"2015-01-05T03:00:00Z","order":2,"id":"sim-2","state":"filled","instrument":"AUDUSD","action":"close","direction":"long","cause":"stop loss","units":"10000","fill_price":"0.79500","open_order":"sim-1","pnl":{"amount":"-50","currency":"USD"},"excess_loss":{"amount":"0.001","currency":"USD"}}`,
 	), usdResult(1, 0, 1, 0, "-50", ""))
 	rr := AuditRisk(r, nil, nil, nil)
-	if tr := rr.Trades[0]; tr.RiskMultiple != "-1" || tr.multiple.Cmp(big.NewRat(-1, 1)) >= 0 || tr.RealizedSource != PnLFromTrader || rr.Notes != nil {
+	if tr := rr.Trades[0]; tr.RiskMultiple != "-1" || tr.multiple.Cmp(big.NewRat(-1, 1)) >= 0 || tr.RealizedSource != PnLFromTrader || rr.Notes != nil ||
+		rr.Sources != (RealizedSources{Trader: 1}) {
 		t.Fatalf("trade %+v, notes %q", tr, rr.Notes)
 	}
 	if g := rr.RiskMultiples[0]; g.Below != 1 || g.Min != "-1" {
@@ -315,5 +321,22 @@ func TestRealizedSource(t *testing.T) {
 		if got := realizedSource(exits); got != want {
 			t.Errorf("%v: %q, want %q", exits, got, want)
 		}
+	}
+}
+
+// A trade closed in two parts, one with Trader's journaled P&L and one from the
+// fills, is mixed, and the run note counts it apart.
+func TestRiskMixedRealizedSource(t *testing.T) {
+	r := Assemble(journal(
+		`{"seq":1,"time":"2015-01-05T00:00:00Z","order":1,"state":"requested","instrument":"AUDUSD","action":"open","direction":"short","type":"market","cause":"strategy","price":"0.80000","stop_loss":"0.80500"}`,
+		`{"seq":2,"time":"2015-01-05T00:00:00Z","order":1,"state":"sized","units":"10000","binding_limit":"risk","planned_risk":{"amount":"50","currency":"USD"}}`,
+		`{"seq":3,"time":"2015-01-05T01:00:00Z","order":1,"id":"sim-1","state":"filled","instrument":"AUDUSD","action":"open","direction":"short","cause":"strategy","units":"10000","fill_price":"0.80000"}`,
+		`{"seq":4,"time":"2015-01-05T02:00:00Z","order":2,"id":"sim-2","state":"filled","instrument":"AUDUSD","action":"close","direction":"short","cause":"strategy","units":"5000","fill_price":"0.79900","open_order":"sim-1","pnl":{"amount":"5","currency":"USD"}}`,
+		`{"seq":5,"time":"2015-01-05T03:00:00Z","order":3,"id":"sim-3","state":"filled","instrument":"AUDUSD","action":"close","direction":"short","cause":"strategy","units":"5000","fill_price":"0.79800","open_order":"sim-1"}`,
+	), usdResult(2, 2, 0, 0, "15", "")) // Trader counts each close fill
+	rr := AuditRisk(r, nil, nil, nil)
+	if !rr.Analysed || rr.Trades[0].RealizedSource != RealizedMixed || moneyText(rr.Trades[0].Realized) != "15 USD" ||
+		rr.Sources != (RealizedSources{Mixed: 1}) || len(rr.Notes) != 1 || !strings.Contains(rr.Notes[0], "and 1 mixed") {
+		t.Fatalf("run %+v", rr)
 	}
 }
