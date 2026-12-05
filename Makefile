@@ -22,8 +22,8 @@ build: ## Build bin/investor, stamped with its git describe version
 # install copies the built binary to $(INSTALL_DIR) (~/go/bin), which is
 # usually on PATH, so `investor` runs from anywhere.
 install: build ## Build, then install investor to INSTALL_DIR (~/go/bin)
-	mkdir -p $(INSTALL_DIR)
-	install -m 0755 $(BIN) $(INSTALL_DIR)/investor
+	mkdir -p "$(INSTALL_DIR)"
+	install -m 0755 $(BIN) "$(INSTALL_DIR)/investor"
 
 run: build ## Run a workflow (dry-run unless ARGS selects --runtime model)
 	./$(BIN) run --config $(CONFIG) $(ARGS)
