@@ -8,9 +8,20 @@ a baseline window by window. Everything they report is descriptive. A pattern
 they show is a hypothesis to test in a new backtest on unseen data, not a result.
 
 Each command prints a human summary, or with `--json` a versioned result from the
-same Go calculation. Each exits non-zero when evidence is missing, unverified or
-inconsistent, and says why. None writes anything, and none submits or simulates
-an order. The details of every calculation are in the
+same Go calculation. None writes anything, and none submits or simulates an
+order.
+
+A zero exit is not a clean result. Each command fails only on the run-level
+condition below. Window- and trade-level limits are reported in the output, and
+the caller must read them in the text or JSON.
+
+| Command | Exits non-zero when | Reported, with a zero exit |
+| --- | --- | --- |
+| `ledger` | any run is not assembled or does not reconcile | notes, such as quote currencies read from a name; trades paired by instrument |
+| `clusters` | any run is not analysed | equity drawdowns `unavailable`, with the reason |
+| `compare` | no window aligns, or a compared run does not reconcile | windows that are `unverified` or `not comparable`; unmatched windows; aggregate coverage notes |
+| `paths` | any run is not measured | trades not measured, flagged, or with bounds instead of exact excursions |
+| `entries` | any run is not measured | trades with no features (`missing`, with the reason); flags; unverified history | The details of every calculation are in the
 [Portfolio guide](portfolio.md); this page is how to use them together.
 
 ## The commands
@@ -58,9 +69,10 @@ RunIDs are named.
    check that their evidence is `complete`.
 2. **Ledger.** `investor portfolio ledger <id>` for each window. Every run must
    reconcile; stop and report any that does not.
-3. **Compare.** `investor portfolio compare <baseline> <variant>`. Check that each
-   window is `verified`; read any `limits`, `design` and `provenance` differences
-   before reading results.
+3. **Compare**, when there is a variant. `investor portfolio compare <baseline>
+   <variant>`. Check that each window is `verified`; read any `limits`, `design`
+   and `provenance` differences before reading results. A post-mortem of a
+   single experiment skips this step.
 4. **Clusters.** `investor portfolio clusters <id>` per window. Check whether the
    worst streaks and weeks are inside the shuffled range before calling anything a
    cluster.
@@ -74,9 +86,10 @@ RunIDs are named.
    explanation as a hypothesis with the test that would refute it, on data the
    post-mortem has not seen.
 
-The [backtest post-mortem skill](../skills/backtest-post-mortem/SKILL.md) is this
-procedure for an agent, with its evidence checks and report format. A worked
-example is Portfolio's `research/postmortem-mrv-audusd-h1-trail-53`.
+A worked example is the MRV AUD/USD H1 trail post-mortem in
+[Portfolio #22](https://github.com/rustyeddy/portfolio/pull/22). The agent skill
+for this procedure is proposed in
+[Investor #82](https://github.com/rustyeddy/investor/pull/82).
 
 ## Rules that hold for all of them
 
