@@ -80,6 +80,12 @@ func TestRiskPerTradeFromTheJournal(t *testing.T) {
 		moneyText(long.Realized) != "-56 USD" || long.RiskMultiple != "-1.12" || moneyText(long.ExcessLoss) != "6 USD" || long.ExitCause != "stop loss" {
 		t.Errorf("long risk %+v", long)
 	}
+	// The fixture journals no P&L, so both trades' realized P&L is the ledger's
+	// from their fills, labelled as such.
+	if long.RealizedSource != PnLFromFills || len(rr.Notes) != 1 ||
+		!strings.HasPrefix(rr.Notes[0], "realized P&L of 2 of 2 trades is the ledger's, from their recorded fills") {
+		t.Errorf("source %q, notes %q", long.RealizedSource, rr.Notes)
+	}
 	short := rr.Trades[1]
 	if short.BindingLimit != "order_leverage" || short.RiskMultiple != "0.4" || short.ExcessLoss != nil || short.StopFromFill != "0.0052" {
 		t.Errorf("short %+v", short)
@@ -270,11 +276,11 @@ func TestRiskJustOverPlan(t *testing.T) {
 		`{"seq":1,"time":"2015-01-05T00:00:00Z","order":1,"state":"requested","instrument":"AUDUSD","action":"open","direction":"long","type":"market","cause":"strategy","price":"0.80000","stop_loss":"0.79500"}`,
 		`{"seq":2,"time":"2015-01-05T00:00:00Z","order":1,"state":"sized","units":"10000","binding_limit":"risk","planned_risk":{"amount":"49.999","currency":"USD"}}`,
 		`{"seq":3,"time":"2015-01-05T01:00:00Z","order":1,"id":"sim-1","state":"filled","instrument":"AUDUSD","action":"open","direction":"long","cause":"strategy","units":"10000","fill_price":"0.80000","risk_at_fill":{"amount":"50","currency":"USD"}}`,
-		`{"seq":4,"time":"2015-01-05T03:00:00Z","order":2,"id":"sim-2","state":"filled","instrument":"AUDUSD","action":"close","direction":"long","cause":"stop loss","units":"10000","fill_price":"0.79500","open_order":"sim-1","excess_loss":{"amount":"0.001","currency":"USD"}}`,
+		`{"seq":4,"time":"2015-01-05T03:00:00Z","order":2,"id":"sim-2","state":"filled","instrument":"AUDUSD","action":"close","direction":"long","cause":"stop loss","units":"10000","fill_price":"0.79500","open_order":"sim-1","pnl":{"amount":"-50","currency":"USD"},"excess_loss":{"amount":"0.001","currency":"USD"}}`,
 	), usdResult(1, 0, 1, 0, "-50", ""))
 	rr := AuditRisk(r, nil, nil, nil)
-	if tr := rr.Trades[0]; tr.RiskMultiple != "-1" || tr.multiple.Cmp(big.NewRat(-1, 1)) >= 0 {
-		t.Fatalf("trade %+v", tr)
+	if tr := rr.Trades[0]; tr.RiskMultiple != "-1" || tr.multiple.Cmp(big.NewRat(-1, 1)) >= 0 || tr.RealizedSource != PnLFromTrader || rr.Notes != nil {
+		t.Fatalf("trade %+v, notes %q", tr, rr.Notes)
 	}
 	if g := rr.RiskMultiples[0]; g.Below != 1 || g.Min != "-1" {
 		t.Errorf("all %+v", g)
@@ -296,5 +302,18 @@ func TestRiskCountsLimitsOfEntriesRejectedBeforeSizing(t *testing.T) {
 	}
 	if len(rr.Rejections) != 1 || rr.Rejections[0].Reason != "insufficient margin" {
 		t.Errorf("rejections %+v", rr.Rejections)
+	}
+}
+
+func TestRealizedSource(t *testing.T) {
+	trader, fills := Fill{Source: PnLFromTrader}, Fill{Source: PnLFromFills}
+	for want, exits := range map[string][]Fill{
+		PnLFromTrader: {trader, trader},
+		PnLFromFills:  {fills},
+		RealizedMixed: {trader, fills},
+	} {
+		if got := realizedSource(exits); got != want {
+			t.Errorf("%v: %q, want %q", exits, got, want)
+		}
 	}
 }

@@ -533,9 +533,18 @@ analysed. Like `clusters`, it analyses only runs whose ledger reconciles with
 Trader. It never writes, and it needs no Trader process.
 
 **Nothing is recalculated.** Every figure is Trader's recorded value, a count, a
-ratio of two recorded values, or a distance between two recorded prices. Sizing,
-margin and P&L are Trader's. A figure the archive does not record is listed under
+ratio of two recorded values, or a distance between two recorded prices. Sizing
+and margin are Trader's. A figure the archive does not record is listed under
 `unavailable` with the reason, never reported as zero.
+
+**One exception: realized P&L where Trader journaled none.** Trader writes a
+close's `pnl` only in a converted market (such as USD/CAD in a USD account). In a
+market quoted in the account currency (such as AUD/USD) its closes have none.
+There the realized P&L is the ledger's, (exit − entry) × units from the recorded
+fills, and it reconciles with Trader's realized total and win and loss counts
+before the run is analysed. Each trade's `realized_source` says which it is
+(`trader`, `fills` or `mixed`), and a run note counts the trades whose P&L came
+from the fills. Their risk multiples use it. `excess_loss` is always Trader's.
 
 **A planned risk of 1% is not a maximum loss.** Trader sizes an entry so that a
 stop-out at the requested stop would lose the planned risk (`risk_per_trade` of
@@ -553,9 +562,9 @@ the exit can fill beyond the stop on a gap. Trader records the difference as
   `order_leverage`), `planned_risk`, `entry_buffer`, `price_bound` and
   `risk_at_bound`;
 - from the open fill: `risk_at_fill`;
-- realized P&L (the ledger's, reconciled with Trader) and the **risk multiple**,
-  realized ÷ planned risk to four places, when both are recorded in the account
-  currency;
+- realized P&L, with its `realized_source`, and the **risk multiple**, realized ÷
+  planned risk, when both are in the account currency. It is shown to four
+  places; the distributions and the count below −1 use the exact ratio;
 - `excess_loss`, summed over the trade's exits, when recorded;
 - the exit cause.
 
@@ -564,7 +573,8 @@ the exit can fill beyond the stop on a gap. Trader records the difference as
 - `settings`: the risk and execution settings Trader recorded in `run.json`,
   verbatim. The summary lists the scalar settings and the instrument's own row.
 - `sizing`: entry orders by binding limit, and whether each filled, was rejected,
-  or neither.
+  or neither. An entry rejected before sizing counts under the limit Trader
+  recorded on its rejection, such as `margin`.
 - `rejections`: rejected orders by action and reason (the text before the first
   colon), with the first full reason, such as an entry whose fill would fall
   outside its price bound, or a close with no position.
@@ -577,10 +587,12 @@ the exit can fill beyond the stop on a gap. Trader records the difference as
   planned risk, and only when the loss exceeded it, so an absent value means no
   excess for those trades.
 - `account`, from the reconciled account journal (`account.jsonl`): the number of
-  frames, how many had positions open, the most positions open at once and when
-  first, and the largest unrealized loss and gain, each with its time and as a
-  percentage of that frame's balance. Unrealized is equity less balance as Trader
-  recorded it.
+  frames (the observations after the initial balance), how many had positions
+  open, the most positions open at once and when first, and the largest
+  unrealized loss and gain, each with its time and as a percentage of that frame's
+  balance. Unrealized is equity less balance as Trader recorded it. The
+  open-position figures are given only when every frame records its open count;
+  otherwise they are unavailable, with how many frames record it.
 
 **Unavailable.** Trader's account journal records balance, unrealized, equity and
 the open position count per frame, and no margin or exposure figure, so margin

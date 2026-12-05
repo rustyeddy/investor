@@ -19,12 +19,20 @@ import (
 const RiskVersion = 1
 
 // RiskMultipleBasis says what a risk multiple is.
-const RiskMultipleBasis = "realized P&L ÷ Trader's planned risk, both as Trader recorded them in the account currency"
+const RiskMultipleBasis = "realized P&L ÷ Trader's planned risk, in the account currency; realized P&L is Trader's " +
+	"journaled figure, or where Trader journaled none, the ledger's from the recorded fills (realized_source)"
+
+// RealizedMixed is the realized_source of a trade whose exits' P&L came from
+// both Trader and the fills.
+const RealizedMixed = "mixed"
 
 // Risk is how each run's risk was planned and what it turned into, from the
 // archived journals alone. Every figure is Trader's recorded value, a count, a
-// ratio of recorded values, or a distance between two recorded prices; nothing
-// recomputes sizing, margin or P&L. See docs/portfolio.md#risk-and-exposure.
+// ratio of recorded values, or a distance between two recorded prices, except
+// realized P&L that Trader did not journal: that is the ledger's, from the
+// recorded fills, labelled by realized_source and reconciled with Trader's
+// total. Nothing recomputes sizing or margin. See
+// docs/portfolio.md#risk-and-exposure.
 type Risk struct {
 	Version       int                `json:"risk_version"`
 	LedgerVersion int                `json:"ledger_version"`
@@ -66,6 +74,9 @@ type RunRisk struct {
 	// Unavailable names figures the archive does not record, with the reason;
 	// they are never reported as zero.
 	Unavailable []Unavailable `json:"unavailable,omitempty"`
+	// Notes disclose figures that are not Trader's own records, such as
+	// realized P&L from the fills.
+	Notes []string `json:"notes,omitempty"`
 }
 
 // TradeRisk is one closed trade's planned and realized risk. A field the
@@ -93,6 +104,10 @@ type TradeRisk struct {
 	RiskAtBound  *wfa.Money `json:"risk_at_bound,omitempty"`
 	RiskAtFill   *wfa.Money `json:"risk_at_fill,omitempty"` // from the open fill
 	Realized     *wfa.Money `json:"realized,omitempty"`
+	// RealizedSource is where Realized came from: trader (journaled on every
+	// exit), fills (the ledger's, from the recorded fills, where Trader
+	// journaled none), or mixed.
+	RealizedSource string `json:"realized_source,omitempty"`
 	// RiskMultiple is Realized ÷ PlannedRisk, to four places.
 	RiskMultiple string `json:"risk_multiple,omitempty"`
 	// ExcessLoss is the sum of the exits' recorded excess_loss: how much more
@@ -275,8 +290,18 @@ func AuditRisk(run Run, settings json.RawMessage, curve []wfa.EquityPoint, curve
 	if settings == nil {
 		rr.unavailable("settings", "run.json records no settings")
 	}
+	fromFills := 0
 	for _, t := range run.Trades {
-		rr.Trades = append(rr.Trades, tradeRisk(t))
+		tr := tradeRisk(t)
+		if tr.RealizedSource != "" && tr.RealizedSource != PnLFromTrader {
+			fromFills++
+		}
+		rr.Trades = append(rr.Trades, tr)
+	}
+	if fromFills > 0 {
+		rr.Notes = append(rr.Notes, fmt.Sprintf("realized P&L of %d of %d trades is the ledger's, from their recorded fills "+
+			"((exit − entry) × units, in a market quoted in the account currency), because Trader journaled none; "+
+			"it reconciles with Trader's realized total, and their risk multiples use it", fromFills, len(rr.Trades)))
 	}
 	rr.sizing(run.orders)
 	rr.rejections(run.orders)
@@ -307,6 +332,9 @@ func (rr *RunRisk) unavailable(figure, reason string) {
 func tradeRisk(t Trade) TradeRisk {
 	tr := TradeRisk{Entry: t.Entry.ID, Instrument: t.Instrument, Side: t.Side, EntryTime: t.Entry.Time,
 		ExitCause: t.ExitCause, EntryPrice: t.Entry.Price, Units: t.Units, Realized: t.Realized}
+	if t.Realized != nil {
+		tr.RealizedSource = realizedSource(t.Exits)
+	}
 	if o := t.entry; o != nil {
 		tr.ReferencePrice, tr.StopLoss = canonical(o.reference), canonical(o.stopLoss)
 		tr.BindingLimit, tr.EntryBuffer, tr.PriceBound = o.limit, canonical(o.buffer), canonical(o.bound)
@@ -336,6 +364,20 @@ func tradeRisk(t Trade) TradeRisk {
 		tr.ExcessLoss = &wfa.Money{Amount: ratString(total), Currency: cur}
 	}
 	return tr
+}
+
+// realizedSource is where the exits' P&L came from: one source, or mixed.
+func realizedSource(exits []Fill) string {
+	src := ""
+	for _, x := range exits {
+		switch {
+		case src == "":
+			src = x.Source
+		case x.Source != src:
+			return RealizedMixed
+		}
+	}
+	return src
 }
 
 // distance is |a − b|, empty when either is unknown.

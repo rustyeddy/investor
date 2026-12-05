@@ -114,6 +114,9 @@ func (p *printer) riskRun(r RunRisk, instrument string) {
 	for _, u := range r.Unavailable {
 		p.f("  unavailable: %s: %s\n", u.Figure, u.Reason)
 	}
+	for _, n := range r.Notes {
+		p.f("  note: %s\n", n)
+	}
 }
 
 // settingsText is the recorded settings' scalar values in key order, then the
