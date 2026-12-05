@@ -98,13 +98,17 @@ type TradeRisk struct {
 	// ExcessLoss is the sum of the exits' recorded excess_loss: how much more
 	// than planned the trade lost. Absent when none was recorded.
 	ExcessLoss *wfa.Money `json:"excess_loss,omitempty"`
+
+	// multiple is the exact risk multiple, which the distributions and the
+	// count below −1 use; RiskMultiple is only its display.
+	multiple *big.Rat
 }
 
 // LimitNotRecorded is the binding limit of an order whose sized line has none.
 const LimitNotRecorded = "not recorded"
 
-// LimitCount is the entry orders Trader sized under one binding limit, and
-// how they ended.
+// LimitCount is the entry orders under one binding limit, as Trader recorded
+// it when sizing, or on a rejection before sizing, and how they ended.
 type LimitCount struct {
 	Limit    string `json:"binding_limit"` // LimitNotRecorded when the sized line has none
 	Orders   int    `json:"orders"`
@@ -154,7 +158,9 @@ type ExcessLosses struct {
 
 // AccountRisk is the gap between balance and equity over the run, from
 // Trader's reconciled account journal: unrealized is equity less balance at
-// each frame, as Trader recorded it.
+// each frame, as Trader recorded it. Frames are the observations after the
+// initial balance. The open-position figures are present only when every frame
+// records its open count; OpenMissing counts the frames that do not.
 type AccountRisk struct {
 	Source      string     `json:"source"`
 	Frames      int        `json:"frames"`
@@ -286,6 +292,10 @@ func AuditRisk(run Run, settings json.RawMessage, curve []wfa.EquityPoint, curve
 		rr.unavailable("balance against equity, and open positions", reason)
 	} else {
 		rr.Account = accountRisk(curve)
+		if a := rr.Account; a.OpenMissing > 0 {
+			rr.unavailable("open positions", fmt.Sprintf("the account journal records the open count in %d of %d frames",
+				a.Frames-a.OpenMissing, a.Frames))
+		}
 	}
 	return rr
 }
@@ -306,7 +316,7 @@ func tradeRisk(t Trade) TradeRisk {
 		tr.StopFromFill = distance(stop, rat(t.Entry.Price))
 	}
 	if m := multiple(t.Realized, tr.PlannedRisk); m != nil {
-		tr.RiskMultiple = trim(m.FloatString(4))
+		tr.multiple, tr.RiskMultiple = m, trim(m.FloatString(4))
 	}
 	var total *big.Rat
 	var cur string
@@ -353,7 +363,9 @@ func (rr *RunRisk) sizing(orders []*orderLog) {
 	by := map[string]*LimitCount{}
 	var keys []string
 	for _, o := range orders {
-		if o.action != "open" || !o.sized {
+		// An entry Trader sized, or rejected before sizing with the limit that
+		// left no room (margin, gross leverage, aggregate risk).
+		if o.action != "open" || !o.sized && (o.state != "rejected" || o.limit == "") {
 			continue
 		}
 		k := o.limit
@@ -414,8 +426,8 @@ func (rr *RunRisk) multiples() {
 	all := []*big.Rat{}
 	byCause := map[string][]*big.Rat{}
 	for _, t := range rr.Trades {
-		m := rat(t.RiskMultiple)
-		if t.RiskMultiple == "" || m == nil {
+		m := t.multiple
+		if m == nil {
 			continue
 		}
 		all = append(all, m)
@@ -520,10 +532,14 @@ func (rr *RunRisk) missing() {
 
 // accountRisk reads the reconciled equity series.
 func accountRisk(curve []wfa.EquityPoint) *AccountRisk {
-	a := &AccountRisk{Source: "Trader account journal (" + portfolio.AccountFile + ")", Frames: len(curve)}
+	a := &AccountRisk{Source: "Trader account journal (" + portfolio.AccountFile + ")"}
 	var worst, best *big.Rat
 	framesOpen, maxOpen := 0, -1
 	for _, p := range curve {
+		if p.Kind == "initial" {
+			continue
+		}
+		a.Frames++
 		if u := rat(p.Unrealized.Amount); u != nil {
 			if u.Sign() < 0 && (worst == nil || u.Cmp(worst) < 0) {
 				worst, a.WorstOpen = u, mark(p)
@@ -545,7 +561,7 @@ func accountRisk(curve []wfa.EquityPoint) *AccountRisk {
 			a.MaxOpenAt = &at
 		}
 	}
-	if a.OpenMissing < len(curve) {
+	if a.OpenMissing == 0 && a.Frames > 0 {
 		a.FramesOpen, a.MaxOpen = &framesOpen, &maxOpen
 	} else {
 		a.MaxOpenAt = nil

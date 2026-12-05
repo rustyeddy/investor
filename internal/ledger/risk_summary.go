@@ -110,9 +110,6 @@ func (p *printer) riskRun(r RunRisk, instrument string) {
 		}
 		markText("loss", a.WorstOpen)
 		markText("gain", a.BestOpen)
-		if a.OpenMissing > 0 {
-			p.f("  %d frames do not record the open position count\n", a.OpenMissing)
-		}
 	}
 	for _, u := range r.Unavailable {
 		p.f("  unavailable: %s: %s\n", u.Figure, u.Reason)

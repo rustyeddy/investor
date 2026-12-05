@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -45,12 +46,15 @@ func riskRun(t *testing.T) Run {
 	return r
 }
 
+// equity is an account journal as ReconcileAccount returns it: the initial
+// observation, then four frames at 01:00 to 04:00 with the given open counts.
+// The initial row's figures are extreme so a test notices if it is counted.
 func equity(open ...*int) []wfa.EquityPoint {
 	usd := func(s string) wfa.Money { return wfa.Money{Amount: s, Currency: "USD"} }
-	unrealized := []string{"0", "-30", "12", "-5"}
-	var out []wfa.EquityPoint
-	for k, u := range unrealized {
-		p := wfa.EquityPoint{Seq: k + 1, Time: utc("2015-01-05T00:00:00Z").Add(time.Duration(k) * time.Hour),
+	out := []wfa.EquityPoint{{Seq: 1, Time: utc("2015-01-05T00:00:00Z"), Kind: "initial", Balance: usd("10000"),
+		Unrealized: usd("-999"), Open: ptr(9)}}
+	for k, u := range []string{"0", "-30", "12", "-5"} {
+		p := wfa.EquityPoint{Seq: k + 2, Time: utc("2015-01-05T01:00:00Z").Add(time.Duration(k) * time.Hour), Kind: "frame",
 			Balance: usd("10000"), Unrealized: usd(u)}
 		if k < len(open) {
 			p.Open = open[k]
@@ -108,7 +112,7 @@ func TestRiskRunSummaries(t *testing.T) {
 		t.Errorf("excess %+v", e)
 	}
 	a := rr.Account
-	if a == nil || a.Frames != 4 || *a.FramesOpen != 3 || *a.MaxOpen != 2 || !a.MaxOpenAt.Equal(utc("2015-01-05T02:00:00Z")) || a.OpenMissing != 0 {
+	if a == nil || a.Frames != 4 || *a.FramesOpen != 3 || *a.MaxOpen != 2 || !a.MaxOpenAt.Equal(utc("2015-01-05T03:00:00Z")) || a.OpenMissing != 0 {
 		t.Fatalf("account %+v", a)
 	}
 	if a.WorstOpen.Unrealized.Amount != "-30" || a.WorstOpen.PctBalance != "-0.3" || a.BestOpen.Unrealized.Amount != "12" {
@@ -158,8 +162,11 @@ func TestRiskFromAnOlderJournal(t *testing.T) {
 	if _, ok := got["stop loss and its distances"]; ok {
 		t.Error("the stop loss is recorded")
 	}
-	if a := rr.Account; a == nil || a.FramesOpen != nil || a.MaxOpen != nil || a.MaxOpenAt != nil || a.OpenMissing != 4 {
+	if a := rr.Account; a == nil || a.Frames != 4 || a.FramesOpen != nil || a.MaxOpen != nil || a.MaxOpenAt != nil || a.OpenMissing != 4 {
 		t.Errorf("account without open counts %+v", a)
+	}
+	if got["open positions"] != "the account journal records the open count in 0 of 4 frames" {
+		t.Errorf("open positions: %q", got["open positions"])
 	}
 }
 
@@ -228,11 +235,66 @@ func TestRiskSummaryOfAFullRun(t *testing.T) {
 		"sized, binding limit order_leverage: 1 entry orders, 1 filled, 0 rejected, 0 other",
 		"rejected open: 1 × fill price outside the entry bound",
 		"excess loss: 1 of 1 losing trades lost more than planned (100%); total 6 USD, largest 6 USD (sim-1)",
-		"at most 2 at once (first 2015-01-05T02:00:00Z)",
+		"account: 4 frames, 3 with positions open, at most 2 at once (first 2015-01-05T03:00:00Z)",
 		"largest unrealized loss: -30 USD (-0.3% of balance 10000)",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("summary lacks %q:\n%s", want, out.String())
 		}
+	}
+}
+
+// Some frames without an open count: no run-wide position figures, which the
+// recorded subset could understate, and the coverage is reported.
+func TestRiskWithPartialOpenCounts(t *testing.T) {
+	rr := AuditRisk(riskRun(t), nil, equity(ptr(0), nil, ptr(1), ptr(1)), nil)
+	a := rr.Account
+	if a == nil || a.Frames != 4 || a.OpenMissing != 1 || a.FramesOpen != nil || a.MaxOpen != nil || a.MaxOpenAt != nil {
+		t.Fatalf("account %+v", a)
+	}
+	if a.WorstOpen.Unrealized.Amount != "-30" { // the initial row's -999 is not a frame
+		t.Errorf("worst %+v", a.WorstOpen)
+	}
+	found := false
+	for _, u := range rr.Unavailable {
+		found = found || u == Unavailable{Figure: "open positions", Reason: "the account journal records the open count in 3 of 4 frames"}
+	}
+	if !found {
+		t.Errorf("unavailable %+v", rr.Unavailable)
+	}
+}
+
+// A loss just over plan rounds to −1 for display but is below −1 exactly.
+func TestRiskJustOverPlan(t *testing.T) {
+	r := Assemble(journal(
+		`{"seq":1,"time":"2015-01-05T00:00:00Z","order":1,"state":"requested","instrument":"AUDUSD","action":"open","direction":"long","type":"market","cause":"strategy","price":"0.80000","stop_loss":"0.79500"}`,
+		`{"seq":2,"time":"2015-01-05T00:00:00Z","order":1,"state":"sized","units":"10000","binding_limit":"risk","planned_risk":{"amount":"49.999","currency":"USD"}}`,
+		`{"seq":3,"time":"2015-01-05T01:00:00Z","order":1,"id":"sim-1","state":"filled","instrument":"AUDUSD","action":"open","direction":"long","cause":"strategy","units":"10000","fill_price":"0.80000","risk_at_fill":{"amount":"50","currency":"USD"}}`,
+		`{"seq":4,"time":"2015-01-05T03:00:00Z","order":2,"id":"sim-2","state":"filled","instrument":"AUDUSD","action":"close","direction":"long","cause":"stop loss","units":"10000","fill_price":"0.79500","open_order":"sim-1","excess_loss":{"amount":"0.001","currency":"USD"}}`,
+	), usdResult(1, 0, 1, 0, "-50", ""))
+	rr := AuditRisk(r, nil, nil, nil)
+	if tr := rr.Trades[0]; tr.RiskMultiple != "-1" || tr.multiple.Cmp(big.NewRat(-1, 1)) >= 0 {
+		t.Fatalf("trade %+v", tr)
+	}
+	if g := rr.RiskMultiples[0]; g.Below != 1 || g.Min != "-1" {
+		t.Errorf("all %+v", g)
+	}
+	if rr.Excess.WithExcess != 1 {
+		t.Errorf("excess %+v", rr.Excess)
+	}
+}
+
+// An entry Trader rejected before sizing still has the limit that left no room.
+func TestRiskCountsLimitsOfEntriesRejectedBeforeSizing(t *testing.T) {
+	r := Assemble(journal(
+		`{"seq":1,"time":"2015-01-05T00:00:00Z","order":1,"state":"requested","instrument":"AUDUSD","action":"open","direction":"long","type":"market","cause":"strategy","price":"0.80000","stop_loss":"0.79500"}`,
+		`{"seq":2,"time":"2015-01-05T00:00:00Z","order":1,"state":"rejected","reason":"insufficient margin: AUDUSD needs 400 USD, 100 USD free","binding_limit":"margin"}`,
+	), usdResult(0, 0, 0, 0, "0", ""))
+	rr := AuditRisk(r, nil, nil, nil)
+	if len(rr.Sizing) != 1 || rr.Sizing[0] != (LimitCount{Limit: "margin", Orders: 1, Rejected: 1}) {
+		t.Errorf("sizing %+v", rr.Sizing)
+	}
+	if len(rr.Rejections) != 1 || rr.Rejections[0].Reason != "insufficient margin" {
+		t.Errorf("rejections %+v", rr.Rejections)
 	}
 }
