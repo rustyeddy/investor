@@ -21,7 +21,8 @@ the caller must read them in the text or JSON.
 | `clusters` | any run is not analysed | equity drawdowns `unavailable`, with the reason |
 | `compare` | no window aligns, or a compared run does not reconcile | windows that are `unverified` or `not comparable`; unmatched windows; aggregate coverage notes |
 | `paths` | any run is not measured | trades not measured, flagged, or with bounds instead of exact excursions |
-| `entries` | any run is not measured | trades with no features (`missing`, with the reason); flags; unverified history | The details of every calculation are in the
+| `entries` | any run is not measured | trades with no features (`missing`, with the reason); flags; unverified history |
+| `risk` | any run is not analysed | figures the archive does not record (`unavailable`, with the reason) | The details of every calculation are in the
 [Portfolio guide](portfolio.md); this page is how to use them together.
 
 ## The commands
@@ -33,10 +34,11 @@ the caller must read them in the text or JSON.
 | [`compare <baseline> <variant>`](portfolio.md#run-comparison) | How does a variant differ from a baseline, window by window, and can the windows be compared at all? | The ledger and run results of both sides | `compare_version` 1 |
 | [`paths <experiment> [run...]`](portfolio.md#trade-paths) | How far did each trade go for and against it between entry and exit, and how much did the exit give back? | The ledger, plus verified bars of the run's window from Trader | `paths_version` 1 |
 | [`entries <experiment> [run...]`](portfolio.md#entry-conditions) | What did the market look like at each entry decision, and how did trades in each condition do? | The ledger, plus verified bars of the run's window and the window before it from Trader | `entries_version` 1 |
+| [`risk <experiment> [run...]`](portfolio.md#risk-and-exposure) | How was each trade's risk planned, what did it turn into, and how did equity move against balance? | The ledger, `run.json` settings, and `account.jsonl` for the account figures | `risk_version` 1 |
 
 `<experiment>` is an experiment id from `investor portfolio list`; for `compare`,
 either side may also be a rolling experiment id, which takes all its windows.
-`clusters`, `paths` and `entries` take the experiment's out-of-sample runs unless
+`clusters`, `paths`, `entries` and `risk` take the experiment's out-of-sample runs unless
 RunIDs are named.
 
 ## Data requirements
@@ -57,11 +59,13 @@ RunIDs are named.
   different numbers. `entries` also verifies the history before the window
   against the data check that ends where it begins (for a test window, its
   training window).
-- **No Trader process is needed** for `ledger`, `clusters` and `compare`.
+- **No Trader process is needed** for `ledger`, `clusters`, `compare` and `risk`.
 - **Older runs.** Runs archived before Trader recorded some fields have less to
   say. Without `open_order`, closes pair by instrument and are flagged. Without
   `spread`, there is no cost estimate. Without settings or a net return, those
-  figures are reported as not recorded. Nothing missing is ever read as zero.
+  figures are reported as not recorded. Without planned risk (journals before
+  Trader #749), `risk` has no risk multiples or excess losses for those trades.
+  Nothing missing is ever read as zero.
 
 ## A post-mortem, in order
 
@@ -76,12 +80,15 @@ RunIDs are named.
 4. **Clusters.** `investor portfolio clusters <id>` per window. Check whether the
    worst streaks and weeks are inside the shuffled range before calling anything a
    cluster.
-5. **Paths and entries.** With a Trader serving the archived data,
+5. **Risk.** `investor portfolio risk <id>` per window. Check how stop-outs
+   compare with the planned risk (multiples near −1), how often and by how much
+   losses exceeded plan, and which figures are unavailable for older runs.
+6. **Paths and entries.** With a Trader serving the archived data,
    `investor portfolio paths --trader <url> <id>` and
    `investor portfolio entries --trader <url> <id>` per window. Check that every
    run's bars matched their data check and how many trades were not measured or
    flagged.
-6. **Write it up.** Tie every figure to its RunID and window. Separate what
+7. **Write it up.** Tie every figure to its RunID and window. Separate what
    repeated in every window from what happened once. Write each candidate
    explanation as a hypothesis with the test that would refute it, on data the
    post-mortem has not seen.

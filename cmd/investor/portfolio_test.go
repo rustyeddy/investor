@@ -146,6 +146,24 @@ func TestPortfolioClusters(t *testing.T) {
 	}
 }
 
+func TestPortfolioRisk(t *testing.T) {
+	out, err := portfolioCmd(t, "risk", wfa01)
+	if err != nil || !strings.Contains(out, "172 closed trades, 1 still open at the end") ||
+		!strings.Contains(out, "unavailable: planned risk, risk multiple and excess loss") {
+		t.Fatalf("risk = %v:\n%s", err, out)
+	}
+	out, err = portfolioCmd(t, "risk", "--json", wfa01)
+	var x ledger.Risk
+	if err != nil || json.Unmarshal([]byte(out), &x) != nil || x.Version != ledger.RiskVersion || len(x.Runs) != 1 ||
+		x.Runs[0].RunID != wfa01OOS || len(x.Runs[0].Trades) != 172 {
+		t.Fatalf("risk --json = %v:\n%.400s", err, out)
+	}
+	// A training run has no run.json in the fixture: not analysed, and the verdict fails.
+	if _, err := portfolioCmd(t, "risk", wfa01, "run_01M8600D2S5GXVTPTXP5G89AYC"); err == nil || !strings.Contains(err.Error(), "not analysed") {
+		t.Fatalf("risk of an unarchived run: %v", err)
+	}
+}
+
 // An experiment compared with itself aligns its one window with no difference;
 // the WFA-01 run records no execution settings, so parity is unverified.
 func TestPortfolioCompare(t *testing.T) {

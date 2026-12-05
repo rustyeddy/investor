@@ -78,6 +78,10 @@ type Run struct {
 	Reconciled     bool     `json:"reconciled"` // assembled, every check passed and there are no issues
 	// StopMoves counts the journal's stop changes.
 	StopMoves StopMoves `json:"stop_moves"`
+
+	// orders is every order's requested, sized and final lines, in order, for
+	// the risk audit; not part of the ledger's output.
+	orders []*orderLog
 }
 
 // StopMoves counts how a run's stops moved, as its journal records it: amends
@@ -106,6 +110,30 @@ type Fill struct {
 	// nil when it is unknown.
 	PnL    *wfa.Money `json:"pnl,omitempty"`
 	Source string     `json:"pnl_source,omitempty"`
+
+	// excess is a close's journaled excess_loss, for the risk audit; not part
+	// of the ledger's output.
+	excess *wfa.Money
+}
+
+// orderLog is what an order's journal lines record about its sizing and risk,
+// as Trader wrote them: the requested line, the sized line, the open fill's
+// risk_at_fill, and how the order ended.
+type orderLog struct {
+	order     int
+	action    string // open or close, from the requested line
+	reference string // the requested line's price: the strategy's reference
+	stopLoss  string
+	sized     bool
+	units     string
+	limit     string // binding_limit
+	planned   *wfa.Money
+	buffer    string // entry_buffer
+	bound     string // price_bound
+	atBound   *wfa.Money
+	atFill    *wfa.Money // the open fill's risk_at_fill
+	state     string     // the last of filled, rejected or cancelled
+	reason    string     // a rejection's or cancellation's
 }
 
 // Trade is one position from its open to the close that ended it.
@@ -129,6 +157,10 @@ type Trade struct {
 	// commission or financing for these runs, so neither appears.
 	SpreadCost *wfa.Money `json:"spread_cost,omitempty"`
 	Flags      []string   `json:"flags,omitempty"`
+
+	// entry is the entry order's journal lines and the open fill's risk, for
+	// the risk audit; not part of the ledger's output.
+	entry *orderLog
 }
 
 // Request is when and how an order was asked for. Trader stamps a strategy's
@@ -356,6 +388,17 @@ type line struct {
 	Spread     string     `json:"spread"`
 	OpenOrder  string     `json:"open_order"`
 	PnL        *wfa.Money `json:"pnl"`
+
+	// Sizing and risk, read only for the risk audit.
+	Price        string     `json:"price"`
+	StopLoss     string     `json:"stop_loss"`
+	BindingLimit string     `json:"binding_limit"`
+	PlannedRisk  *wfa.Money `json:"planned_risk"`
+	EntryBuffer  string     `json:"entry_buffer"`
+	PriceBound   string     `json:"price_bound"`
+	RiskAtBound  *wfa.Money `json:"risk_at_bound"`
+	RiskAtFill   *wfa.Money `json:"risk_at_fill"`
+	ExcessLoss   *wfa.Money `json:"excess_loss"`
 }
 
 // open is a position being assembled.
@@ -375,6 +418,7 @@ type assembler struct {
 	account  num.Currency
 	quotes   map[string]string // instrument -> quote currency, from the run's settings
 	requests map[int]Request   // order ordinal -> its requested line
+	orders   map[int]*orderLog // order ordinal -> its sizing and risk lines
 	inferred map[string]bool   // instruments whose quote currency was read from their name
 	open     []*open           // in the order they opened
 	half     num.Rate
@@ -390,7 +434,7 @@ type assembler struct {
 // reconciles them with resultJSON, Trader's result from run.json.
 func Assemble(events io.Reader, resultJSON json.RawMessage) Run {
 	a := &assembler{run: Run{Trades: []Trade{}, Open: []Position{}, Reconciliation: []Check{}},
-		quotes: map[string]string{}, inferred: map[string]bool{}, requests: map[int]Request{}}
+		quotes: map[string]string{}, inferred: map[string]bool{}, requests: map[int]Request{}, orders: map[int]*orderLog{}}
 	a.half, _ = num.ParseRate("0.5")
 	if err := json.Unmarshal(resultJSON, &a.res); err != nil || len(resultJSON) == 0 {
 		a.issue("run.json has no readable result: %v", err)
@@ -431,6 +475,7 @@ func Assemble(events io.Reader, resultJSON json.RawMessage) Run {
 		}
 		last = l
 		a.stopMove(l)
+		a.logOrder(l)
 		if l.State == "requested" && l.Order != 0 {
 			a.requests[l.Order] = Request{Time: l.Time, Type: l.Type}
 		}
@@ -447,6 +492,36 @@ func Assemble(events io.Reader, resultJSON json.RawMessage) Run {
 			Realized: sumPnL(o.trade.Exits, a.account), Flags: o.trade.Flags})
 	}
 	return a.finish(true)
+}
+
+// logOrder keeps what l records about its order's sizing and risk. An order is
+// known from its requested line; lines of an order never requested are not
+// logged (the ledger reports fills it cannot place on its own).
+func (a *assembler) logOrder(l line) {
+	if l.Order == 0 {
+		return
+	}
+	o := a.orders[l.Order]
+	switch {
+	case l.State == "requested" && o == nil:
+		o = &orderLog{order: l.Order, action: l.Action, reference: l.Price, stopLoss: l.StopLoss}
+		a.orders[l.Order] = o
+		a.run.orders = append(a.run.orders, o)
+	case o == nil:
+	case l.State == "sized":
+		o.sized, o.units, o.limit, o.planned = true, l.Units, l.BindingLimit, l.PlannedRisk
+		o.buffer, o.bound, o.atBound = l.EntryBuffer, l.PriceBound, l.RiskAtBound
+	case l.State == "filled":
+		o.state = l.State
+		if l.Action == "open" {
+			o.atFill = l.RiskAtFill
+		}
+	case l.State == "rejected" || l.State == "cancelled":
+		o.state, o.reason = l.State, l.Reason
+		if l.BindingLimit != "" && o.limit == "" {
+			o.limit = l.BindingLimit
+		}
+	}
 }
 
 // stopMove counts l when it records an amend or a trailing stop's move.
@@ -499,7 +574,8 @@ func (a *assembler) opened(l line) {
 		return
 	}
 	o := &open{remaining: units, entryPx: px, costKnown: true}
-	o.trade = Trade{Instrument: l.Instrument, Side: l.Direction, Units: units.String(), Entry: fillOf(l), Exits: []Fill{}}
+	o.trade = Trade{Instrument: l.Instrument, Side: l.Direction, Units: units.String(), Entry: fillOf(l), Exits: []Fill{},
+		entry: a.orders[l.Order]}
 	if r, ok := a.requests[l.Order]; ok && l.Order != 0 {
 		o.trade.Request = &r
 	}
@@ -578,6 +654,7 @@ func (a *assembler) closed(l line) {
 	}
 	f := fillOf(l)
 	f.PnL, f.Source = a.pnl(o, l, units, px)
+	f.excess = l.ExcessLoss
 	o.trade.Exits = append(o.trade.Exits, f)
 	a.count(f.PnL)
 	a.addCost(o, l, units)
