@@ -298,7 +298,7 @@ firm configuration is not used. Use `--strategy-listen` and `--listen` ports tha
 `strategy.trader` and `trader_api.base_url` in the spec.
 
 Smoke-tested on 2026-11-23 with Trader `6f4c276`: a single run
-(`emax -trader 127.0.0.1:19100 -instrument EURUSD -interval h1 -from 2014-01-01 -to 2014-04-01 -short 5 -long 20 -stop 0.01`)
+(`emax --trader 127.0.0.1:19100 --instrument EURUSD --interval h1 --from 2014-01-01 --to 2014-04-01 --short 5 --long 20 --stop 0.01`)
 exited 0 and printed `run <RunID>: completed` and a one-line JSON summary in which
 money values are `{"amount","currency"}` objects. The full grid and one OOS run
 then completed in about 13 seconds.

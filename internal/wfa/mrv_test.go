@@ -120,7 +120,7 @@ func TestChooseMRVTieBreaks(t *testing.T) {
 func TestProcessArgsForMRV(t *testing.T) {
 	p := &Process{Strategy: Strategy{Family: FamilyMRV, Executable: "x", Trader: "127.0.0.1:9100", Tick: "0.00001"}, Instr: "EURUSD", Interval: "h1", Timeout: time.Second}
 	got := strings.Join(p.Args(RunSpec{Params: m20b, Window: Window{day(2010, 1, 1), day(2015, 1, 1)}}), " ")
-	want := "-trader 127.0.0.1:9100 -instrument EURUSD -interval h1 -from 2010-01-01T00:00:00Z -to 2015-01-01T00:00:00Z -lookback 20 -entry 0.004 -stop 0.01 -tick 0.00001"
+	want := "--trader 127.0.0.1:9100 --instrument EURUSD --interval h1 --from 2010-01-01T00:00:00Z --to 2015-01-01T00:00:00Z --lookback 20 --entry 0.004 --stop 0.01 --tick 0.00001"
 	if got != want {
 		t.Errorf("args\n got %s\nwant %s", got, want)
 	}
@@ -131,10 +131,10 @@ func TestProcessRunsAnMRVExecutable(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "mrv")
 	script := `#!/bin/sh
 case " $* " in
-*" -lookback 20 -entry 0.004 -stop 0.01 "*) ;;
+*" --lookback 20 --entry 0.004 --stop 0.01 "*) ;;
 *) echo "error: unexpected flags: $*"; exit 1 ;;
 esac
-case " $* " in *" -short "*|*" -long "*) echo "error: EMAX flags"; exit 1 ;; esac
+case " $* " in *" --short "*|*" --long "*) echo "error: EMAX flags"; exit 1 ;; esac
 echo 'run r-1: completed'
 echo '{"trades":40,"initial_balance":{"amount":"10000","currency":"USD"},"equity":{"amount":"10100","currency":"USD"}}'
 `
