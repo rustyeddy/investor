@@ -86,10 +86,10 @@ RunIDs are named.
    explanation as a hypothesis with the test that would refute it, on data the
    post-mortem has not seen.
 
-A worked example is the MRV AUD/USD H1 trail post-mortem in
-[Portfolio #22](https://github.com/rustyeddy/portfolio/pull/22). The agent skill
-for this procedure is proposed in
-[Investor #82](https://github.com/rustyeddy/investor/pull/82).
+The [backtest post-mortem skill](../skills/backtest-post-mortem/SKILL.md) is this
+procedure for an agent, with its evidence checks and report format. A worked
+example is Portfolio's
+[`research/postmortem-mrv-audusd-h1-trail-53`](https://github.com/rustyeddy/portfolio/tree/main/research/postmortem-mrv-audusd-h1-trail-53).
 
 ## Rules that hold for all of them
 
