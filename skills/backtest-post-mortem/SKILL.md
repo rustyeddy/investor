@@ -9,7 +9,8 @@ Use the [Backtest Diagnostics guide](../../docs/backtest-diagnostics.md) for the
 commands and their data requirements, and the
 [Portfolio guide](../../docs/portfolio.md) for how each figure is calculated.
 A worked example is Portfolio's
-`research/postmortem-mrv-audusd-h1-trail-53`.
+`research/postmortem-mrv-audusd-h1-trail-53`
+([Portfolio #22](https://github.com/rustyeddy/portfolio/pull/22)).
 
 ## Scope it first
 
@@ -26,10 +27,12 @@ A worked example is Portfolio's
 2. `investor portfolio ledger <id> <oos-run>` per window: every run reconciles
    with Trader. A run that does not reconcile blocks every conclusion about it;
    report it and stop there for that window.
-3. `investor portfolio compare <baseline> <variant>`: every window is `verified`.
-   For an `unverified` or `not comparable` window, say which fact is missing or
-   differs, and leave it out of conclusions. Note `design` and `provenance`
-   differences; selection may differ between the sides.
+3. Only when there is a variant: `investor portfolio compare <baseline>
+   <variant>`. Every window should be `verified`. For an `unverified` or `not
+   comparable` window, say which fact is missing or differs, and leave it out of
+   conclusions. Note `design` and `provenance` differences; selection may differ
+   between the sides. A single-experiment post-mortem goes on to step 4 once its
+   ledgers reconcile.
 4. `investor portfolio clusters <id>` per window: whether streaks and worst weeks
    sit inside the shuffled range.
 5. `investor portfolio paths --trader <url> <id>` and
@@ -38,7 +41,18 @@ A worked example is Portfolio's
    and history. Count trades not measured, flagged or missing features, and keep
    bounded excursions apart from exact ones.
 
-Save each command's text and `--json` output in `out/`. Rerun `run.sh` from
+A zero exit is not a clean result: read each command's window- and trade-level
+limits in its output (the guide lists them).
+
+Save in `out/` the minimum evidence that the write-up stands on:
+
+| Command | Save |
+| --- | --- |
+| `list` | the text rows of the packages used, as the evidence state at the time |
+| `ledger` | the text summary (its inputs are in the verified archive) |
+| `compare`, `clusters`, `paths`, `entries` | the text summary, and the `--json` result the collation and write-up read |
+
+Also save the SHA-256 of each package's `checksums.sha256`. Rerun `run.sh` from
 scratch and confirm the outputs are byte-identical before relying on them.
 Collating outputs into cross-window tables is fine. Compute any new numeric
 metric in Investor's Go tools, not in the write-up or an ad hoc script. If a
