@@ -403,6 +403,18 @@ measured.
   trade.
 - **Hold** is from the entry fill to the last exit fill, in seconds, with the
   number of bars held whole.
+- **Time to MFE and MAE** (`time_to_mfe_seconds`, `time_to_mae_seconds`) is the
+  time from the entry fill to the first moment the exact MFE or MAE was reached,
+  at bar resolution:
+  - a bar's high or low is dated to the bar's opening time, so an extreme in the
+    entry bar is at 0;
+  - an exit fill price is dated to the fill's own time;
+  - a zero excursion was reached at the entry, so its time is 0;
+  - equal extremes take the earlier time;
+  - a bar held only in part contributes no time, except its open when the
+    position was held there;
+  - open positions are timed to the last bar they reached;
+  - a trade with no exact excursion has no times.
 
 **Flags.** These leave a trade not measured, with the reason: any fill, partial
 exits included, that falls in no bar; a bar it reads with no prices on the side
@@ -416,7 +428,10 @@ the last bar, with no exit, captured or giveback.
 
 **Groups.** Each run's measured closed trades are summarised by outcome (win,
 loss, scratch) and by exit cause: trade count, mean and median MFE, MAE and
-giveback, mean hold in hours, and how many are bounded rather than exact. Runs
+giveback, mean hold in hours, and how many are bounded rather than exact. Each
+group also has nearest-rank percentiles (p25, p50, p75, p90) of hold time and of
+time to MFE and MAE, in seconds, each with its sample count `n`. The summary shows
+their median and 90th percentile in hours. Runs
 are windows, so comparing a baseline and a variant window by window means
 setting their runs' groups side by side; the RunIDs, sample counts and data
 identity are in each run's output.

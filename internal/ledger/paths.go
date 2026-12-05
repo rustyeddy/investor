@@ -119,6 +119,12 @@ type TradePath struct {
 	MAE      *Excursion `json:"mae,omitempty"`
 	MFEBound *Excursion `json:"mfe_bound,omitempty"`
 	MAEBound *Excursion `json:"mae_bound,omitempty"`
+	// TimeToMFE and TimeToMAE are the seconds from the entry fill to the first
+	// time the exact MFE and MAE were reached, at bar resolution: a bar's high or
+	// low is dated to the bar's opening time, an exit fill to its own time, and a
+	// zero excursion to the entry. Absent when there is no exact excursion.
+	TimeToMFE *int64 `json:"time_to_mfe_seconds,omitempty"`
+	TimeToMAE *int64 `json:"time_to_mae_seconds,omitempty"`
 	// Captured is the exit's distance from the entry in the trade's favour
 	// (negative for a loss), and Giveback is MFE − Captured: how much of the best
 	// excursion the exit did not keep. Closed trades only.
@@ -146,6 +152,32 @@ type PathGroup struct {
 	MedianGiveback string `json:"median_giveback"`
 	MeanHoldHours  string `json:"mean_hold_hours"`
 	ExitInside     int    `json:"exit_inside_bar"` // trades whose excursions are bounded, not exact
+	// Percentiles of hold time and of time to MFE and MAE, in seconds.
+	Hold      Percentiles `json:"hold_seconds"`
+	TimeToMFE Percentiles `json:"time_to_mfe_seconds"`
+	TimeToMAE Percentiles `json:"time_to_mae_seconds"`
+}
+
+// Percentiles are nearest-rank percentiles of a group's values, over N trades.
+type Percentiles struct {
+	N   int   `json:"n"`
+	P25 int64 `json:"p25"`
+	P50 int64 `json:"p50"`
+	P75 int64 `json:"p75"`
+	P90 int64 `json:"p90"`
+}
+
+// percentiles of xs by nearest rank; zero values when xs is empty.
+func percentiles(xs []int64) Percentiles {
+	p := Percentiles{N: len(xs)}
+	if len(xs) == 0 {
+		return p
+	}
+	s := slices.Clone(xs)
+	slices.Sort(s)
+	at := func(q int) int64 { return s[rank(q, len(s))] }
+	p.P25, p.P50, p.P75, p.P90 = at(25), at(50), at(75), at(90)
+	return p
 }
 
 // Flags on a trade.
@@ -359,19 +391,24 @@ func rat(s string) *big.Rat {
 
 func priceRat(p num.Price) *big.Rat { return rat(p.String()) }
 
-// extremes is the highest high and lowest low seen.
-type extremes struct{ hi, lo *big.Rat }
+// extremes is the highest high and lowest low seen, and when each was first
+// reached: a bar's extremes are dated to its opening time, a fill price to the
+// fill's time. A tie keeps the earlier time.
+type extremes struct {
+	hi, lo     *big.Rat
+	hiAt, loAt time.Time
+}
 
-func (x *extremes) add(hi, lo *big.Rat) {
-	if hi != nil && (x.hi == nil || hi.Cmp(x.hi) > 0) {
-		x.hi = hi
+func (x *extremes) add(hi, lo *big.Rat, at time.Time) {
+	if hi != nil && (x.hi == nil || hi.Cmp(x.hi) > 0 || hi.Cmp(x.hi) == 0 && at.Before(x.hiAt)) {
+		x.hi, x.hiAt = hi, at
 	}
-	if lo != nil && (x.lo == nil || lo.Cmp(x.lo) < 0) {
-		x.lo = lo
+	if lo != nil && (x.lo == nil || lo.Cmp(x.lo) < 0 || lo.Cmp(x.lo) == 0 && at.Before(x.loAt)) {
+		x.lo, x.loAt = lo, at
 	}
 }
 
-func (x *extremes) point(p *big.Rat) { x.add(p, p) }
+func (x *extremes) point(p *big.Rat, at time.Time) { x.add(p, p, at) }
 
 // series is the verified bars of one instrument and window.
 type series struct {
@@ -491,13 +528,13 @@ func tracePath(s series, instrument, sideName, units string, entry Fill, exits [
 		case closed && k == xi && tp.ExitAt == AtOpen:
 			// The exit is at this bar's open: nothing of it after that was held.
 		case partEntry || partExit:
-			bound.add(hi, lo)
+			bound.add(hi, lo, bars[k].Time)
 			if !partEntry {
-				core.point(priceRat(side.Open)) // held at its open
+				core.point(priceRat(side.Open), bars[k].Time) // held at its open
 			}
 		default:
-			core.add(hi, lo)
-			bound.add(hi, lo)
+			core.add(hi, lo, bars[k].Time)
+			bound.add(hi, lo, bars[k].Time)
 			tp.BarsHeld++
 		}
 	}
@@ -505,8 +542,8 @@ func tracePath(s series, instrument, sideName, units string, entry Fill, exits [
 	exitUnits, exitValue := new(big.Rat), new(big.Rat)
 	for k, x := range exits {
 		px, u := rat(x.Price), rat(x.Units)
-		core.point(px)
-		bound.point(px)
+		core.point(px, x.Time)
+		bound.point(px, x.Time)
 		exitUnits.Add(exitUnits, u)
 		exitValue.Add(exitValue, new(big.Rat).Mul(px, u))
 		xs := exitSide(bars[exitBar[k]], long)
@@ -539,6 +576,23 @@ func tracePath(s series, instrument, sideName, units string, entry Fill, exits [
 		return &Excursion{Price: ratString(r), Money: wfa.Money{Amount: ratString(new(big.Rat).Mul(r, unitsR)), Currency: s.quote}}
 	}
 	tp.MFE, tp.MAE = ex(fav(core)), ex(adv(core))
+	// When the best or worst excursion was first reached. A zero excursion was
+	// reached at the entry itself.
+	when := func(r *big.Rat, at time.Time) *int64 {
+		if r == nil {
+			return nil
+		}
+		d := int64(0)
+		if r.Sign() > 0 {
+			d = int64(at.Sub(tp.EntryTime) / time.Second)
+		}
+		return &d
+	}
+	if long {
+		tp.TimeToMFE, tp.TimeToMAE = when(fav(core), core.hiAt), when(adv(core), core.loAt)
+	} else {
+		tp.TimeToMFE, tp.TimeToMAE = when(fav(core), core.loAt), when(adv(core), core.hiAt)
+	}
 	partial := tp.EntryAt == Inside || (closed && tp.ExitAt == Inside)
 	if partial {
 		tp.MFEBound, tp.MAEBound = ex(fav(bound)), ex(adv(bound))
@@ -614,8 +668,16 @@ func pathGroups(trades []TradePath) []PathGroup {
 func summarise(by, key string, ts []TradePath) PathGroup {
 	g := PathGroup{By: by, Key: key, Trades: len(ts)}
 	var mfe, mae, give []*big.Rat
+	var holds, toMFE, toMAE []int64
 	hold := new(big.Rat)
 	for _, t := range ts {
+		holds = append(holds, t.HoldSeconds)
+		if t.TimeToMFE != nil {
+			toMFE = append(toMFE, *t.TimeToMFE)
+		}
+		if t.TimeToMAE != nil {
+			toMAE = append(toMAE, *t.TimeToMAE)
+		}
 		mfe = append(mfe, rat(t.MFE.Price))
 		mae = append(mae, rat(t.MAE.Price))
 		give = append(give, rat(t.Giveback.Price))
@@ -627,6 +689,7 @@ func summarise(by, key string, ts []TradePath) PathGroup {
 	g.MeanMFE, g.MedianMFE = meanMedian(mfe)
 	g.MeanMAE, g.MedianMAE = meanMedian(mae)
 	g.MeanGiveback, g.MedianGiveback = meanMedian(give)
+	g.Hold, g.TimeToMFE, g.TimeToMAE = percentiles(holds), percentiles(toMFE), percentiles(toMAE)
 	g.MeanHoldHours = trim(hold.Quo(hold, big.NewRat(int64(len(ts)), 1)).FloatString(2))
 	return g
 }

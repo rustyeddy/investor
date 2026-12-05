@@ -180,6 +180,10 @@ func TestPathGroupsByOutcomeAndCause(t *testing.T) {
 	if g := rp.Groups[0]; g.Key != Loss || g.MeanMFE != "0.0008" || g.MeanGiveback != "0.0098" || g.MeanHoldHours != "2" || g.ExitInside != 1 {
 		t.Fatalf("loss group = %+v", g)
 	}
+	if g := rp.Groups[0]; g.Hold != (Percentiles{N: 1, P25: 7200, P50: 7200, P75: 7200, P90: 7200}) ||
+		g.TimeToMAE != (Percentiles{N: 1, P25: 7200, P50: 7200, P75: 7200, P90: 7200}) || g.TimeToMFE.N != 1 {
+		t.Fatalf("loss group percentiles = %+v", g)
+	}
 }
 
 // pathsPortfolio copies WFA-01 as package "p-oos2015" whose out-of-sample data
@@ -332,5 +336,81 @@ func TestSummaryPrintsOpenPositionFlags(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "    "+FlagEntryInside) || !strings.Contains(out.String(), "(bounds ") {
 		t.Fatalf("summary:\n%s", out.String())
+	}
+}
+
+func secs(p *int64) int64 {
+	if p == nil {
+		return -1
+	}
+	return *p
+}
+
+// Time to MFE and MAE: a bar's extreme is dated to its opening time, an exit
+// fill to its own time, a zero excursion to the entry.
+func TestTimeToExcursions(t *testing.T) {
+	// Long, exit at bar 2's open: the worst bid (0.99900) is in bar 0, the best
+	// (1.00800) in bar 1.
+	tp := trace(t, "long", pathFill("e", 0, "1000", "1.00020"), []Fill{pathFill("x", 2, "1000", "1.00700")}, true, nil)
+	if secs(tp.TimeToMAE) != 0 || secs(tp.TimeToMFE) != 3600 {
+		t.Fatalf("long: mfe at %d, mae at %d", secs(tp.TimeToMFE), secs(tp.TimeToMAE))
+	}
+	// Short stopped inside bar 2 at 1.00900: the worst is the stop fill itself.
+	tp = trace(t, "short", pathFill("e", 0, "1000", "1.00000"), []Fill{pathFill("x", 2, "1000", "1.00900")}, true, nil)
+	if secs(tp.TimeToMFE) != 0 || secs(tp.TimeToMAE) != 7200 {
+		t.Fatalf("short: mfe at %d, mae at %d", secs(tp.TimeToMFE), secs(tp.TimeToMAE))
+	}
+	// An exit fill at 01:30 is the best price, dated to the fill, not its bar.
+	half := pathFill("x", 1, "1000", "1.00500")
+	half.Time = at(1).Add(30 * time.Minute)
+	tp = trace(t, "long", pathFill("e", 0, "1000", "1.00020"), []Fill{half}, true, nil)
+	if tp.MFE.Price != "0.0048" || secs(tp.TimeToMFE) != 5400 {
+		t.Fatalf("fill extreme: %+v at %d", tp.MFE, secs(tp.TimeToMFE))
+	}
+	// A long whose bids never reached its entry had no favorable excursion: zero, at the entry.
+	s := fiveSeries(nil)
+	s.bars[2] = hbar(2, "1.00700", "1.00700", "0.99500", "0.99600")
+	tp = tracePath(s, "AUDUSD", "long", "1000", pathFill("e", 2, "1000", "1.00720"), []Fill{pathFill("x", 4, "1000", "0.99600")}, true)
+	if tp.MFE.Price != "0" || secs(tp.TimeToMFE) != 0 || secs(tp.TimeToMAE) != 0 { // the worst bid is in the entry bar
+		t.Fatalf("zero mfe: %+v at %d, mae at %d", tp.MFE, secs(tp.TimeToMFE), secs(tp.TimeToMAE))
+	}
+	// An open position is timed to the last bar it reached.
+	tp = trace(t, "long", pathFill("e", 0, "1000", "1.00020"), nil, false, nil)
+	if secs(tp.TimeToMFE) != 3600 || secs(tp.TimeToMAE) != 4*3600 {
+		t.Fatalf("open: mfe at %d, mae at %d", secs(tp.TimeToMFE), secs(tp.TimeToMAE))
+	}
+	// An unmeasured trade has no times.
+	tp = trace(t, "long", pathFill("e", 3, "1000", "0.99600"), []Fill{pathFill("x", 4, "1000", "0.99600")}, true, nil)
+	if tp.TimeToMFE != nil || tp.TimeToMAE != nil {
+		t.Fatalf("unmeasured: %+v", tp)
+	}
+}
+
+// Equal highs on two bars date the MFE to the first.
+func TestTimeToExcursionTiesTakeTheEarlierBar(t *testing.T) {
+	s := fiveSeries(nil)
+	s.bars[2] = hbar(2, "1.00700", "1.00800", "1.00600", "1.00700") // the same high as bar 1
+	tp := tracePath(s, "AUDUSD", "long", "1000", pathFill("e", 0, "1000", "1.00020"), []Fill{pathFill("x", 4, "1000", "0.99600")}, true)
+	if tp.MFE.Price != "0.0078" || secs(tp.TimeToMFE) != 3600 {
+		t.Fatalf("tie: %+v at %d", tp.MFE, secs(tp.TimeToMFE))
+	}
+}
+
+func TestPercentilesByNearestRank(t *testing.T) {
+	if p := percentiles(nil); p != (Percentiles{}) {
+		t.Fatalf("empty = %+v", p)
+	}
+	if p := percentiles([]int64{7}); p != (Percentiles{N: 1, P25: 7, P50: 7, P75: 7, P90: 7}) {
+		t.Fatalf("one = %+v", p)
+	}
+	if p := percentiles([]int64{9, 3}); p != (Percentiles{N: 2, P25: 3, P50: 3, P75: 9, P90: 9}) {
+		t.Fatalf("two = %+v", p)
+	}
+	ten := []int64{100, 90, 80, 70, 60, 50, 40, 30, 20, 10}
+	if p := percentiles(ten); p != (Percentiles{N: 10, P25: 30, P50: 50, P75: 80, P90: 90}) || ten[0] != 100 {
+		t.Fatalf("ten = %+v (input changed: %v)", p, ten)
+	}
+	if hours(5400) != "1.5" || hours(1799) != "0.5" || hours(0) != "0.0" {
+		t.Fatalf("hours = %s %s %s", hours(5400), hours(1799), hours(0))
 	}
 }
