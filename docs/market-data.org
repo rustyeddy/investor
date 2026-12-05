@@ -1,48 +1,131 @@
-#+Market Data Requirements
+#+TITLE: Market Data Requirements
+
+What market data Investor needs from Trader, and who owns what. This is a
+requirements document: the mechanics belong to Trader's issues and ADRs, which
+follow from it. Open questions are marked *Open*.
 
 * Overview
 
 ** Trader will own
-Access, storage, maintanance and validation of data.
+Access, storage, maintenance and validation of data.
 
-*** Data acquision
+*** Data acquisition
 *** Canonical format and derivation
 *** Access to canonical bars
 *** Data providers and raw formats
-*** Available Markets and Instruments
-*** Storage and Access of data
+*** Available markets and instruments
+*** Storage and access of data
 
 ** Investor will own
-What canonical data is needed.
+What canonical data is needed, and when it may be used.
 
-*** Knowledge of Markets and Instruments availability
-*** Time Ranges and Intervals available
-*** Investor will have knowlege of providers and nuances
-*** Know canonical format
+*** Knowledge of which markets and instruments are available
+*** Time ranges and intervals available
+*** The properties of each dataset
+What is available differs by provider, and in ways that change research
+results. Investor knows each dataset's properties, which Trader reports with
+the data:
+- *Source:* the provider, and for Alpaca the feed (IEX or SIP).
+- *Price basis:* bid, ask and mid (forex) or a single trade price (equities).
+- *Adjustment:* for equities, split-adjusted, dividend-adjusted, both or
+  unadjusted.
+- *Volume:* what it counts: ticks (forex), shares traded (equities), or none.
+- *Calendar and sessions:* the market's hours, and for equities whether bars
+  cover regular hours only or extended hours too.
+- *Availability:* when each bar becomes available, so a backtest never sees a
+  bar before it closed.
+- *Identity:* a fingerprint of the exact bars, recorded with every experiment.
+*** Knowledge of the canonical format
+*** Research rules on using the data
+Having data does not make it open for research: reserved holdouts (the 2023+
+period for the AUD/USD studies) stay Investor's to enforce.
 
 ** Investor will not
-*** Know any raw formats or derivation
-*** Knowlege of provider acquistion mechanics
+*** Know any raw format or derivation
+*** Know how a provider's data is acquired
 
 * Data Plan
 
-We want (as much as possible)
+We want, as much as possible:
 
-** Currencies [all supported pairs]
-** Equities [all US stocks and ETFs]
-** Futures (TBD)
-** Currencies (TBD)
+** Markets
+*** Currencies: all pairs a provider supports
+*** Equities: US stocks and ETFs, from an explicit universe (below)
+*** Futures (TBD)
+*** Crypto (TBD)
 
-** Time Range (early as possible) to last closing daily bar
-** Time intervals: h1, h4, d1, monthly (m1, m5 TBD)
-** All data available (some will not have bid/ask or volume, etc)
+** Universe
+Never "everything". All US stocks and ETFs is 8,000 to 10,000 symbols, and a
+minute history for all of them is billions of bars, so the universe is defined
+explicitly, in tiers. For example:
+- *Tier 1:* the major ETFs and a core list of stocks, such as the S&P 500, at
+  every interval.
+- *Tier 2:* a broader list, daily only.
+A universe must include symbols that were later delisted, and for an index its
+historical membership, or backtests over it carry survivorship bias.
 
-* Acquision Plan
-- Investor queries trader to find out what data is available
-- Trader provides availability manifest and quality / validity
-- Investor requests hunks of data (market, instruments, time range and
-  interval)
-- Trader acknowledges request and performs aquisition and derivation
-- Trader validates and updates local records.
-- Investor queries trader for updated inventory
-        
+*Open:* the lists for each tier.
+
+** Time range
+From as early as each source allows to the last closed daily bar. The start
+differs by source and interval: Alpaca's intraday history starts in 2016,
+Dukascopy's ticks in 2003, OANDA's candles in 2005, and Stooq's daily history
+decades earlier.
+
+** Intervals
+Interval tokens are lower case, as Trader writes them:
+- =m1=, =m5=: one and five minutes. *Open:* whether both are needed.
+- =h1=, =h4=: one and four hours.
+- =d1=: one day.
+- Monthly, derived from =d1=. *Open:* its token.
+
+How =h4= bars line up is part of the dataset. *Open:* for forex, from the 17:00
+New York rollover or from midnight UTC. *Open:* for equities, four-hour bars over
+a 6.5-hour session do not divide evenly, so =h4= may not apply.
+
+** All data available
+Some data will not have bid and ask, or volume. Each dataset's properties say
+what it has, and Investor's tools handle what is missing: trade-price bars have
+no spread, for example.
+
+** Corporate actions
+For equities: splits, dividends, symbol changes and delistings, as Trader
+records them. The adjustment a dataset uses is one of its properties.
+
+* Availability and quality
+
+Trader publishes an inventory: for each source, instrument and interval, the
+date range it holds and the quality of each part, as =trader data status=
+reports today: loaded, bad, missing or stale months, and gaps classified as
+market closures, known holes or unexplained.
+
+* Reproducibility
+
+Every archived experiment records the fingerprint of the bars it used, so:
+- canonical data, once published, is never changed silently;
+- a rebuild, or a provider's re-adjustment of history (Stooq rewrites its daily
+  history on every ex-dividend date), produces a new, identifiable version;
+- a version that an archived experiment cites stays retrievable.
+
+* Request Plan
+
+- Investor queries Trader for its inventory.
+- Trader answers with the inventory: availability, dataset properties and
+  quality.
+- Investor requests data: market, instruments, time range and interval.
+- Trader answers each request with one of:
+  - *available:* the data exists and is current;
+  - *will acquire:* Trader will acquire and derive it, with a request id to
+    follow.
+  Whether data exists or must be acquired and derived is Trader's to know.
+- Trader acquires, derives and validates the data, and updates its inventory.
+- Investor queries the inventory, or the request's status, to see what is now
+  available.
+
+Requesting data is new in Investor's use of Trader's API, which today reads data
+and runs backtests and studies. AGENTS.md's Investor and Trader section is
+updated when it is implemented.
+
+** Keeping data current
+*Open:* whether Investor (or an agent) schedules requests to bring data up to the
+last closed bar, or Trader keeps requested data current on its own schedule.
