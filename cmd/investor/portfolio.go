@@ -262,6 +262,36 @@ func newPortfolioCommand(stdout io.Writer) *cobra.Command {
 	}
 	entriesCmd.Flags().BoolVar(&entriesJSON, "json", false, "print the versioned result as JSON")
 	entriesCmd.Flags().StringVar(&entriesTrader, "trader", "", "Trader API base URL, overriding trader_api.base_url in the experiment's spec")
+	var riskJSON bool
+	riskCmd := &cobra.Command{
+		Use:   "risk <experiment-id> [run-id...]",
+		Short: "Audit how each run's risk was planned and what it turned into",
+		Long: "Reads each run's journal and account journal and reports, per trade, the requested stop, Trader's\n" +
+			"sizing (units, binding limit, planned risk, risk at the bound and at fill), realized P&L as a multiple\n" +
+			"of planned risk and any recorded excess loss; per run, the settings in force, sizing by binding limit,\n" +
+			"rejections by reason, the risk-multiple distribution, excess losses, the unrealized range and the most\n" +
+			"positions open at once. Every figure is Trader's recorded value, a count, a ratio of recorded values or a\n" +
+			"distance between recorded prices; what the archive does not record is reported as unavailable. By default\n" +
+			"the experiment's out-of-sample runs. Prints a summary, or the versioned result with --json. Exits non-zero\n" +
+			"unless every run is analysed. See docs/portfolio.md#risk-and-exposure.",
+		Args: cobra.MinimumNArgs(1),
+		RunE: withRepo(func(repo *portfolio.Repo, args []string) error {
+			x, err := ledger.BuildRisk(repo, args[0], args[1:]...)
+			if err != nil {
+				return err
+			}
+			if riskJSON {
+				err = encode(x)
+			} else {
+				err = ledger.WriteRiskSummary(stdout, x)
+			}
+			if err != nil {
+				return err
+			}
+			return ledger.RiskVerdict(x)
+		}),
+	}
+	riskCmd.Flags().BoolVar(&riskJSON, "json", false, "print the versioned result as JSON")
 	var packagePath string
 	archive := &cobra.Command{
 		Use:   "archive <worktree> <report.json>",
@@ -285,7 +315,7 @@ func newPortfolioCommand(stdout io.Writer) *cobra.Command {
 		},
 	}
 	archive.Flags().StringVar(&packagePath, "path", "", "new package: backtests/<strategy>/<INSTRUMENT>/<Interval>/<experiment>/<run>")
-	cmd.AddCommand(list, summary, cat, reconcile, ledgerCmd, clustersCmd, compare, pathsCmd, entriesCmd, archive)
+	cmd.AddCommand(list, summary, cat, reconcile, ledgerCmd, clustersCmd, compare, pathsCmd, entriesCmd, riskCmd, archive)
 	return cmd
 }
 

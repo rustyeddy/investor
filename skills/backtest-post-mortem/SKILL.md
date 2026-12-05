@@ -35,7 +35,10 @@ A worked example is Portfolio's
    ledgers reconcile.
 4. `investor portfolio clusters <id>` per window: whether streaks and worst weeks
    sit inside the shuffled range.
-5. `investor portfolio paths --trader <url> <id>` and
+5. `investor portfolio risk <id>` per window: how stop-outs compare with the
+   planned risk, how often losses exceeded plan, and which figures are
+   `unavailable`. Report an unavailable figure as unavailable, never as zero.
+6. `investor portfolio paths --trader <url> <id>` and
    `investor portfolio entries --trader <url> <id>` per window, with a Trader
    serving the archived data: every run's bars match its data check, both window
    and history. Count trades not measured, flagged or missing features, and keep
@@ -50,7 +53,7 @@ Save in `out/` the minimum evidence that the write-up stands on:
 | --- | --- |
 | `list` | the text rows of the packages used, as the evidence state at the time |
 | `ledger` | the text summary (its inputs are in the verified archive) |
-| `compare`, `clusters`, `paths`, `entries` | the text summary, and the `--json` result the collation and write-up read |
+| `compare`, `clusters`, `risk`, `paths`, `entries` | the text summary, and the `--json` result the collation and write-up read |
 
 Also save the SHA-256 of each package's `checksums.sha256`. Rerun `run.sh` from
 scratch and confirm the outputs are byte-identical before relying on them.

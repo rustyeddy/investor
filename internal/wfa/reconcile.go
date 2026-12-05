@@ -58,7 +58,10 @@ type EquityPoint struct {
 	Balance    Money     `json:"balance"`
 	Unrealized Money     `json:"unrealized"`
 	Equity     Money     `json:"equity"`
-	Stale      []string  `json:"stale,omitempty"`
+	// Open is the number of positions open, as recorded; nil when the journal
+	// does not record it.
+	Open  *int     `json:"open,omitempty"`
+	Stale []string `json:"stale,omitempty"`
 }
 
 type fall struct {
