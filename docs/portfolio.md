@@ -416,7 +416,11 @@ measured.
   - when a bar held only in part may have reached the extreme first, that
     metric is bounded only and has no time: an exit bar that goes beyond it, or
     an entry bar that reaches it at all. An exit bar that only ties the extreme
-    ties an exit fill in that bar, which is its first touch, so it stays timed;
+    stays timed when an earlier observation (a whole bar, or the exit bar's
+    open) already reached it, or when the tying price is a stop-loss or
+    take-profit fill in that bar: Trader fills those the first time the bar
+    reaches the order's price. A tie with any other exit fill, such as a margin
+    closeout at the bar's close, is not timed;
   - open positions are timed to the last bar they reached.
 
 **Flags.** These leave a trade not measured, with the reason: any fill, partial

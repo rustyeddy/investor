@@ -411,6 +411,20 @@ func (x *extremes) add(hi, lo *big.Rat, at time.Time) {
 
 func (x *extremes) point(p *big.Rat, at time.Time) { x.add(p, p, at) }
 
+// firstTouch reports whether an exit filled at price px at time at, on a
+// trigger: Trader fills a stop loss or take profit the first time its bar
+// reaches the order's price, so a bar extreme equal to that fill was first
+// reached by it. Other exits, such as a margin closeout at the bar's close, may
+// trade at a price the bar had already reached.
+func firstTouch(exits []Fill, px *big.Rat, at time.Time) bool {
+	for _, x := range exits {
+		if x.Time.Equal(at) && (x.Cause == "stop loss" || x.Cause == "take profit") && rat(x.Price).Cmp(px) == 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // series is the verified bars of one instrument and window.
 type series struct {
 	instrument string
@@ -585,20 +599,23 @@ func tracePath(s series, instrument, sideName, units string, entry Fill, exits [
 		return &Excursion{Price: ratString(r), Money: wfa.Money{Amount: ratString(new(big.Rat).Mul(r, unitsR)), Currency: s.quote}}
 	}
 	tp.MFE, tp.MAE = ex(fav(core)), ex(adv(core))
-	// When the best or worst excursion was first reached. A zero excursion was
-	// reached at the entry itself. A bar held only in part leaves the time
-	// unresolved when it may have reached the extreme first: the exit bar when
-	// it went beyond it (a tie is an exit fill in that bar, which fills at the
-	// first touch), the entry bar when it reached it at all.
-	when := func(r *big.Rat, at time.Time, pick func(extremes) *big.Rat) *int64 {
+	// When the best or worst excursion, at price px, was first reached. A zero
+	// excursion was reached at the entry itself. A bar held only in part leaves
+	// the time unresolved when it may have reached the extreme first: the entry
+	// bar when it reached it at all, and the exit bar when it went beyond it, or
+	// tied it with no earlier observation than a fill that may have come after
+	// the first touch (see firstTouch).
+	when := func(r, px *big.Rat, at time.Time, pick func(extremes) *big.Rat) *int64 {
 		if r == nil {
 			return nil
 		}
 		if e := pick(inEntry); e != nil && e.Sign() > 0 && e.Cmp(r) >= 0 {
 			return nil
 		}
-		if x := pick(inExit); x != nil && x.Cmp(r) > 0 {
-			return nil
+		if x := pick(inExit); x != nil {
+			if c := x.Cmp(r); c > 0 || c == 0 && r.Sign() > 0 && at.After(bars[xi].Time) && !firstTouch(exits, px, at) {
+				return nil
+			}
 		}
 		d := int64(0)
 		if r.Sign() > 0 {
@@ -607,9 +624,9 @@ func tracePath(s series, instrument, sideName, units string, entry Fill, exits [
 		return &d
 	}
 	if long {
-		tp.TimeToMFE, tp.TimeToMAE = when(fav(core), core.hiAt, fav), when(adv(core), core.loAt, adv)
+		tp.TimeToMFE, tp.TimeToMAE = when(fav(core), core.hi, core.hiAt, fav), when(adv(core), core.lo, core.loAt, adv)
 	} else {
-		tp.TimeToMFE, tp.TimeToMAE = when(fav(core), core.loAt, fav), when(adv(core), core.hiAt, adv)
+		tp.TimeToMFE, tp.TimeToMAE = when(fav(core), core.lo, core.loAt, fav), when(adv(core), core.hi, core.hiAt, adv)
 	}
 	partial := tp.EntryAt == Inside || (closed && tp.ExitAt == Inside)
 	if partial {

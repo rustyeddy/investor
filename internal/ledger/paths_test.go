@@ -368,9 +368,24 @@ func TestTimeToExcursions(t *testing.T) {
 	s.bars[1] = hbar(1, "1.00200", "1.00500", "1.00100", "1.00400")
 	half := pathFill("x", 1, "1000", "1.00500")
 	half.Time = at(1).Add(30 * time.Minute)
+	half.Cause = "take profit"
 	tp = tracePath(s, "AUDUSD", "long", "1000", pathFill("e", 0, "1000", "1.00020"), []Fill{half}, true)
 	if tp.MFE.Price != "0.0048" || tp.MFEBound.Price != "0.0048" || secs(tp.TimeToMFE) != 5400 {
 		t.Fatalf("fill extreme: %+v at %d", tp.MFE, secs(tp.TimeToMFE))
+	}
+	// The same fill from a margin closeout at the bar's close (equal to its
+	// high) need not be the first touch: the high may have come earlier.
+	s.bars[1] = hbar(1, "1.00200", "1.00500", "1.00100", "1.00500")
+	half.Cause = "margin closeout"
+	tp = tracePath(s, "AUDUSD", "long", "1000", pathFill("e", 0, "1000", "1.00020"), []Fill{half}, true)
+	if tp.MFE.Price != "0.0048" || tp.TimeToMFE != nil {
+		t.Fatalf("closeout tie: %+v at %v", tp.MFE, tp.TimeToMFE)
+	}
+	// An earlier whole bar at the same price resolves the tie, whatever the exit.
+	s.bars[0] = hbar(0, "1.00000", "1.00500", "0.99900", "1.00200")
+	tp = tracePath(s, "AUDUSD", "long", "1000", pathFill("e", 0, "1000", "1.00020"), []Fill{half}, true)
+	if tp.MFE.Price != "0.0048" || secs(tp.TimeToMFE) != 0 {
+		t.Fatalf("earlier tie: %+v at %v", tp.MFE, tp.TimeToMFE)
 	}
 	// A partly held entry bar that reaches the extreme may have done so first.
 	tp = trace(t, "long", pathFill("e", 1, "1000", "1.00500"), []Fill{pathFill("x", 2, "1000", "1.00700")}, true, nil)
