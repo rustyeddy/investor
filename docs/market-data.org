@@ -1,0 +1,48 @@
+#+Market Data Requirements
+
+* Overview
+
+** Trader will own
+Access, storage, maintanance and validation of data.
+
+*** Data acquision
+*** Canonical format and derivation
+*** Access to canonical bars
+*** Data providers and raw formats
+*** Available Markets and Instruments
+*** Storage and Access of data
+
+** Investor will own
+What canonical data is needed.
+
+*** Knowledge of Markets and Instruments availability
+*** Time Ranges and Intervals available
+*** Investor will have knowlege of providers and nuances
+*** Know canonical format
+
+** Investor will not
+*** Know any raw formats or derivation
+*** Knowlege of provider acquistion mechanics
+
+* Data Plan
+
+We want (as much as possible)
+
+** Currencies [all supported pairs]
+** Equities [all US stocks and ETFs]
+** Futures (TBD)
+** Currencies (TBD)
+
+** Time Range (early as possible) to last closing daily bar
+** Time intervals: h1, h4, d1, monthly (m1, m5 TBD)
+** All data available (some will not have bid/ask or volume, etc)
+
+* Acquision Plan
+- Investor queries trader to find out what data is available
+- Trader provides availability manifest and quality / validity
+- Investor requests hunks of data (market, instruments, time range and
+  interval)
+- Trader acknowledges request and performs aquisition and derivation
+- Trader validates and updates local records.
+- Investor queries trader for updated inventory
+        
