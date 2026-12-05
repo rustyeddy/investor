@@ -140,3 +140,29 @@ func TestLoadRejectsEscapingSymlink(t *testing.T) {
 		t.Fatal("loaded skill outside root")
 	}
 }
+
+// Every skill in the repository's skills directory parses, with a name that
+// matches its directory.
+func TestRepositorySkillsParse(t *testing.T) {
+	dirs, err := os.ReadDir("../../skills")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, d := range dirs {
+		if !d.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join("../../skills", d.Name(), "SKILL.md"))
+		if err != nil {
+			t.Fatalf("%s: %v", d.Name(), err)
+		}
+		if _, err := parseSkill(d.Name(), string(data)); err != nil {
+			t.Errorf("%s: %v", d.Name(), err)
+		}
+		n++
+	}
+	if n == 0 {
+		t.Fatal("no skills found")
+	}
+}
