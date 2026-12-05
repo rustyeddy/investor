@@ -53,6 +53,8 @@ func newRootCommand(stdout, stderr io.Writer) *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.CompletionOptions.DisableDefaultCmd = true
+	root.Version = version()
+	root.SetVersionTemplate("investor {{.Version}}\n")
 	root.SetOut(stdout)
 	root.SetErr(stderr)
 	root.PersistentFlags().StringVar(&configPath, "config", "examples/firm.json", "firm configuration")
@@ -260,7 +262,7 @@ func newRootCommand(stdout, stderr io.Writer) *cobra.Command {
 	snapshot.Flags().StringVar(&traderURL, "trader", "", "Trader API base URL, overriding trader.base_url")
 
 	wfaCmd := newWFACommand(stdout)
-	root.AddCommand(validate, plan, run, serveCmd, bars, snapshot, wfaCmd, newPortfolioCommand(stdout))
+	root.AddCommand(validate, plan, run, serveCmd, bars, snapshot, wfaCmd, newPortfolioCommand(stdout), newVersionCommand())
 	return root
 }
 
