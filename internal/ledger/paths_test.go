@@ -181,7 +181,7 @@ func TestPathGroupsByOutcomeAndCause(t *testing.T) {
 		t.Fatalf("loss group = %+v", g)
 	}
 	if g := rp.Groups[0]; g.Hold != (Percentiles{N: 1, P25: 7200, P50: 7200, P75: 7200, P90: 7200}) ||
-		g.TimeToMAE != (Percentiles{N: 1, P25: 7200, P50: 7200, P75: 7200, P90: 7200}) || g.TimeToMFE.N != 1 {
+		g.TimeToMAE != (Percentiles{N: 1, P25: 7200, P50: 7200, P75: 7200, P90: 7200}) || g.TimeToMFE != (Percentiles{}) {
 		t.Fatalf("loss group percentiles = %+v", g)
 	}
 }
@@ -355,20 +355,30 @@ func TestTimeToExcursions(t *testing.T) {
 	if secs(tp.TimeToMAE) != 0 || secs(tp.TimeToMFE) != 3600 {
 		t.Fatalf("long: mfe at %d, mae at %d", secs(tp.TimeToMFE), secs(tp.TimeToMAE))
 	}
-	// Short stopped inside bar 2 at 1.00900: the worst is the stop fill itself.
+	// Short stopped inside bar 2 at 1.00900: the worst is the stop fill itself,
+	// above bar 2's ask high, so it is timed. Bar 2's ask low (0.99520) beats the
+	// exact MFE and may have come before the stop: the MFE is bounded, not timed.
 	tp = trace(t, "short", pathFill("e", 0, "1000", "1.00000"), []Fill{pathFill("x", 2, "1000", "1.00900")}, true, nil)
-	if secs(tp.TimeToMFE) != 0 || secs(tp.TimeToMAE) != 7200 {
-		t.Fatalf("short: mfe at %d, mae at %d", secs(tp.TimeToMFE), secs(tp.TimeToMAE))
+	if tp.TimeToMFE != nil || secs(tp.TimeToMAE) != 7200 || tp.MFE.Price != "0.0008" || tp.MFEBound.Price != "0.0048" {
+		t.Fatalf("short: mfe %+v at %v, mae at %d", tp.MFE, tp.TimeToMFE, secs(tp.TimeToMAE))
 	}
-	// An exit fill at 01:30 is the best price, dated to the fill, not its bar.
+	// A take-profit at 01:30 at bar 1's bid high is the best price, dated to the
+	// fill, not its bar: the bar's equal high is that fill's first touch.
+	s := fiveSeries(nil)
+	s.bars[1] = hbar(1, "1.00200", "1.00500", "1.00100", "1.00400")
 	half := pathFill("x", 1, "1000", "1.00500")
 	half.Time = at(1).Add(30 * time.Minute)
-	tp = trace(t, "long", pathFill("e", 0, "1000", "1.00020"), []Fill{half}, true, nil)
-	if tp.MFE.Price != "0.0048" || secs(tp.TimeToMFE) != 5400 {
+	tp = tracePath(s, "AUDUSD", "long", "1000", pathFill("e", 0, "1000", "1.00020"), []Fill{half}, true)
+	if tp.MFE.Price != "0.0048" || tp.MFEBound.Price != "0.0048" || secs(tp.TimeToMFE) != 5400 {
 		t.Fatalf("fill extreme: %+v at %d", tp.MFE, secs(tp.TimeToMFE))
 	}
+	// A partly held entry bar that reaches the extreme may have done so first.
+	tp = trace(t, "long", pathFill("e", 1, "1000", "1.00500"), []Fill{pathFill("x", 2, "1000", "1.00700")}, true, nil)
+	if tp.TimeToMFE != nil || tp.TimeToMAE != nil {
+		t.Fatalf("entry inside: mfe at %v, mae at %v", tp.TimeToMFE, tp.TimeToMAE)
+	}
 	// A long whose bids never reached its entry had no favorable excursion: zero, at the entry.
-	s := fiveSeries(nil)
+	s = fiveSeries(nil)
 	s.bars[2] = hbar(2, "1.00700", "1.00700", "0.99500", "0.99600")
 	tp = tracePath(s, "AUDUSD", "long", "1000", pathFill("e", 2, "1000", "1.00720"), []Fill{pathFill("x", 4, "1000", "0.99600")}, true)
 	if tp.MFE.Price != "0" || secs(tp.TimeToMFE) != 0 || secs(tp.TimeToMAE) != 0 { // the worst bid is in the entry bar
@@ -409,6 +419,10 @@ func TestPercentilesByNearestRank(t *testing.T) {
 	ten := []int64{100, 90, 80, 70, 60, 50, 40, 30, 20, 10}
 	if p := percentiles(ten); p != (Percentiles{N: 10, P25: 30, P50: 50, P75: 80, P90: 90}) || ten[0] != 100 {
 		t.Fatalf("ten = %+v (input changed: %v)", p, ten)
+	}
+	if midAndTail(Percentiles{N: 2, P50: 3600, P90: 7200}, 3) != "1.0/2.0 n=2" || midAndTail(Percentiles{N: 3, P50: 3600, P90: 7200}, 3) != "1.0/2.0" ||
+		midAndTail(Percentiles{}, 3) != "-" {
+		t.Fatal("midAndTail")
 	}
 	if hours(5400) != "1.5" || hours(1799) != "0.5" || hours(0) != "0.0" {
 		t.Fatalf("hours = %s %s %s", hours(5400), hours(1799), hours(0))

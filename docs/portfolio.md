@@ -411,10 +411,13 @@ measured.
   - an exit fill price is dated to the fill's own time;
   - a zero excursion was reached at the entry, so its time is 0;
   - equal extremes take the earlier time;
-  - a bar held only in part contributes no time, except its open when the
-    position was held there;
-  - open positions are timed to the last bar they reached;
-  - a trade with no exact excursion has no times.
+  - a bar held only in part is dated only by its open, when the position was
+    held there, and by the exit fills in it;
+  - when a bar held only in part may have reached the extreme first, that
+    metric is bounded only and has no time: an exit bar that goes beyond it, or
+    an entry bar that reaches it at all. An exit bar that only ties the extreme
+    ties an exit fill in that bar, which is its first touch, so it stays timed;
+  - open positions are timed to the last bar they reached.
 
 **Flags.** These leave a trade not measured, with the reason: any fill, partial
 exits included, that falls in no bar; a bar it reads with no prices on the side
@@ -430,8 +433,11 @@ the last bar, with no exit, captured or giveback.
 loss, scratch) and by exit cause: trade count, mean and median MFE, MAE and
 giveback, mean hold in hours, and how many are bounded rather than exact. Each
 group also has nearest-rank percentiles (p25, p50, p75, p90) of hold time and of
-time to MFE and MAE, in seconds, each with its sample count `n`. The summary shows
-their median and 90th percentile in hours. Runs
+time to MFE and MAE, in seconds, each with its sample count `n`. Trades whose
+MFE or MAE is bounded only are left out of that metric's timing percentiles, so
+the trade count less `n` is how many were left out. The summary shows
+their median and 90th percentile in hours, followed by `n=` when fewer than the
+group's trades were timed. Runs
 are windows, so comparing a baseline and a variant window by window means
 setting their runs' groups side by side; the RunIDs, sample counts and data
 identity are in each run's output.

@@ -69,7 +69,7 @@ func (p *printer) pathRun(r RunPaths) {
 		"hold h p50/p90", "to MFE h p50/p90", "to MAE h p50/p90", "bounded")
 	for _, g := range r.Groups {
 		row(g.By+"="+g.Key, fmt.Sprint(g.Trades), g.MeanMFE, g.MedianMFE, g.MeanMAE, g.MedianMAE, g.MeanGiveback,
-			g.MedianGiveback, g.MeanHoldHours, midAndTail(g.Hold), midAndTail(g.TimeToMFE), midAndTail(g.TimeToMAE),
+			g.MedianGiveback, g.MeanHoldHours, midAndTail(g.Hold, g.Trades), midAndTail(g.TimeToMFE, g.Trades), midAndTail(g.TimeToMAE, g.Trades),
 			fmt.Sprint(g.ExitInside))
 	}
 	if p.err == nil {
@@ -103,12 +103,17 @@ func (p *printer) pathRun(r RunPaths) {
 	}
 }
 
-// midAndTail is a percentile set's median and 90th percentile, in hours.
-func midAndTail(p Percentiles) string {
+// midAndTail is a percentile set's median and 90th percentile, in hours, with
+// its sample count when it is fewer than the group's trades.
+func midAndTail(p Percentiles, trades int) string {
 	if p.N == 0 {
 		return "-"
 	}
-	return hours(p.P50) + "/" + hours(p.P90)
+	s := hours(p.P50) + "/" + hours(p.P90)
+	if p.N < trades {
+		s += fmt.Sprintf(" n=%d", p.N)
+	}
+	return s
 }
 
 // hours writes seconds as hours to one decimal place, exactly.

@@ -122,7 +122,8 @@ type TradePath struct {
 	// TimeToMFE and TimeToMAE are the seconds from the entry fill to the first
 	// time the exact MFE and MAE were reached, at bar resolution: a bar's high or
 	// low is dated to the bar's opening time, an exit fill to its own time, and a
-	// zero excursion to the entry. Absent when there is no exact excursion.
+	// zero excursion to the entry. Absent when a bar held only in part may have
+	// reached the extreme first, so the time is not resolved.
 	TimeToMFE *int64 `json:"time_to_mfe_seconds,omitempty"`
 	TimeToMAE *int64 `json:"time_to_mae_seconds,omitempty"`
 	// Captured is the exit's distance from the entry in the trade's favour
@@ -518,7 +519,9 @@ func tracePath(s series, instrument, sideName, units string, entry Fill, exits [
 		}
 	}
 
-	var core, bound extremes
+	// core holds the fully held bars and the fills, bound adds the bars held
+	// only in part, and inEntry and inExit are those partly held bars alone.
+	var core, bound, inEntry, inExit extremes
 	for k := ei; k <= xi && k < len(bars); k++ {
 		side := exitSide(bars[k], long)
 		hi, lo := priceRat(side.High), priceRat(side.Low)
@@ -529,6 +532,12 @@ func tracePath(s series, instrument, sideName, units string, entry Fill, exits [
 			// The exit is at this bar's open: nothing of it after that was held.
 		case partEntry || partExit:
 			bound.add(hi, lo, bars[k].Time)
+			if partEntry {
+				inEntry.add(hi, lo, bars[k].Time)
+			}
+			if partExit {
+				inExit.add(hi, lo, bars[k].Time)
+			}
 			if !partEntry {
 				core.point(priceRat(side.Open), bars[k].Time) // held at its open
 			}
@@ -577,9 +586,18 @@ func tracePath(s series, instrument, sideName, units string, entry Fill, exits [
 	}
 	tp.MFE, tp.MAE = ex(fav(core)), ex(adv(core))
 	// When the best or worst excursion was first reached. A zero excursion was
-	// reached at the entry itself.
-	when := func(r *big.Rat, at time.Time) *int64 {
+	// reached at the entry itself. A bar held only in part leaves the time
+	// unresolved when it may have reached the extreme first: the exit bar when
+	// it went beyond it (a tie is an exit fill in that bar, which fills at the
+	// first touch), the entry bar when it reached it at all.
+	when := func(r *big.Rat, at time.Time, pick func(extremes) *big.Rat) *int64 {
 		if r == nil {
+			return nil
+		}
+		if e := pick(inEntry); e != nil && e.Sign() > 0 && e.Cmp(r) >= 0 {
+			return nil
+		}
+		if x := pick(inExit); x != nil && x.Cmp(r) > 0 {
 			return nil
 		}
 		d := int64(0)
@@ -589,9 +607,9 @@ func tracePath(s series, instrument, sideName, units string, entry Fill, exits [
 		return &d
 	}
 	if long {
-		tp.TimeToMFE, tp.TimeToMAE = when(fav(core), core.hiAt), when(adv(core), core.loAt)
+		tp.TimeToMFE, tp.TimeToMAE = when(fav(core), core.hiAt, fav), when(adv(core), core.loAt, adv)
 	} else {
-		tp.TimeToMFE, tp.TimeToMAE = when(fav(core), core.loAt), when(adv(core), core.hiAt)
+		tp.TimeToMFE, tp.TimeToMAE = when(fav(core), core.loAt, fav), when(adv(core), core.hiAt, adv)
 	}
 	partial := tp.EntryAt == Inside || (closed && tp.ExitAt == Inside)
 	if partial {
