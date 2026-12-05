@@ -143,19 +143,19 @@ func (s Stops) validate(tick string) []error {
 
 // args are MRV's flags for the settings, in a fixed order.
 func (s Stops) args() []string {
-	a := []string{"-stop-rule", s.Rule}
+	a := []string{"--stop-rule", s.Rule}
 	if s.usesATR() {
-		a = append(a, "-atr-period", fmt.Sprint(s.ATRPeriod))
+		a = append(a, "--atr-period", fmt.Sprint(s.ATRPeriod))
 	}
 	if s.Rule == StopRuleATR {
-		a = append(a, "-atr-mult", s.ATRMult)
+		a = append(a, "--atr-mult", s.ATRMult)
 	}
-	a = append(a, "-trail", s.Trail)
+	a = append(a, "--trail", s.Trail)
 	switch s.Trail {
 	case TrailFixed:
-		a = append(a, "-trail-dist", s.TrailDist)
+		a = append(a, "--trail-dist", s.TrailDist)
 	case TrailChandelier:
-		a = append(a, "-chandelier-lookback", fmt.Sprint(s.ChandelierLookback), "-chandelier-mult", s.ChandelierMult)
+		a = append(a, "--chandelier-lookback", fmt.Sprint(s.ChandelierLookback), "--chandelier-mult", s.ChandelierMult)
 	}
 	return a
 }
@@ -165,7 +165,7 @@ func (s Stops) String() string {
 	a := s.args()
 	parts := make([]string, 0, len(a)/2)
 	for i := 0; i+1 < len(a); i += 2 {
-		parts = append(parts, strings.TrimPrefix(a[i], "-")+"="+a[i+1])
+		parts = append(parts, strings.TrimPrefix(a[i], "--")+"="+a[i+1])
 	}
 	return strings.Join(parts, " ")
 }

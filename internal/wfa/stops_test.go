@@ -43,10 +43,10 @@ func TestStopsArgs(t *testing.T) {
 		st   Stops
 		want string
 	}{
-		{Stops{Rule: StopRulePct, Trail: TrailNone}, "-stop-rule pct -trail none"},
-		{atrStops, "-stop-rule atr -atr-period 14 -atr-mult 2 -trail none"},
-		{fixedStops, "-stop-rule pct -trail fixed -trail-dist 0.0015"},
-		{chandelierStops, "-stop-rule pct -atr-period 14 -trail chandelier -chandelier-lookback 22 -chandelier-mult 3"},
+		{Stops{Rule: StopRulePct, Trail: TrailNone}, "--stop-rule pct --trail none"},
+		{atrStops, "--stop-rule atr --atr-period 14 --atr-mult 2 --trail none"},
+		{fixedStops, "--stop-rule pct --trail fixed --trail-dist 0.0015"},
+		{chandelierStops, "--stop-rule pct --atr-period 14 --trail chandelier --chandelier-lookback 22 --chandelier-mult 3"},
 	} {
 		s := withStops(tc.st)
 		if tc.st.Rule == StopRuleATR {
@@ -57,7 +57,7 @@ func TestStopsArgs(t *testing.T) {
 		}
 		p := &Process{Strategy: s.Strategy, Instr: "EURUSD", Interval: "h1"}
 		got := strings.Join(p.Args(RunSpec{Params: m20b, Window: Window{day(2010, 1, 1), day(2015, 1, 1)}}), " ")
-		want := "-trader 127.0.0.1:9100 -instrument EURUSD -interval h1 -from 2010-01-01T00:00:00Z -to 2015-01-01T00:00:00Z -lookback 20 -entry 0.004 -stop 0.01 -tick 0.00001 " + tc.want
+		want := "--trader 127.0.0.1:9100 --instrument EURUSD --interval h1 --from 2010-01-01T00:00:00Z --to 2015-01-01T00:00:00Z --lookback 20 --entry 0.004 --stop 0.01 --tick 0.00001 " + tc.want
 		if got != want {
 			t.Errorf("args\n got %s\nwant %s", got, want)
 		}

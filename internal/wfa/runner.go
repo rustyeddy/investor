@@ -70,17 +70,17 @@ type Process struct {
 // Args is the exact command line for a run.
 func (p *Process) Args(s RunSpec) []string {
 	a := []string{
-		"-trader", p.Strategy.Trader, "-instrument", p.Instr, "-interval", p.Interval,
-		"-from", s.Window.From.UTC().Format(time.RFC3339), "-to", s.Window.To.UTC().Format(time.RFC3339),
+		"--trader", p.Strategy.Trader, "--instrument", p.Instr, "--interval", p.Interval,
+		"--from", s.Window.From.UTC().Format(time.RFC3339), "--to", s.Window.To.UTC().Format(time.RFC3339),
 	}
 	if p.Strategy.Family == FamilyMRV {
-		a = append(a, "-lookback", fmt.Sprint(s.Params.Lookback), "-entry", s.Params.Entry)
+		a = append(a, "--lookback", fmt.Sprint(s.Params.Lookback), "--entry", s.Params.Entry)
 	} else {
-		a = append(a, "-short", fmt.Sprint(s.Params.Short), "-long", fmt.Sprint(s.Params.Long))
+		a = append(a, "--short", fmt.Sprint(s.Params.Short), "--long", fmt.Sprint(s.Params.Long))
 	}
-	a = append(a, "-stop", s.Params.Stop)
+	a = append(a, "--stop", s.Params.Stop)
 	if p.Strategy.Tick != "" {
-		a = append(a, "-tick", p.Strategy.Tick)
+		a = append(a, "--tick", p.Strategy.Tick)
 	}
 	if p.Strategy.Stops != nil {
 		a = append(a, p.Strategy.Stops.args()...)
