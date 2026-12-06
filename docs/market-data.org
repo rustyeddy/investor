@@ -9,18 +9,21 @@ follow from it. Open questions are marked *Open*.
 ** Trader will own
 Access, storage, maintenance and validation of data.
 
-*** Data acquisition
-*** Canonical format and derivation
-*** Access to canonical bars
-*** Data providers and raw formats
-*** Available markets and instruments
-*** Storage and access of data
+- Data acquisition
+- Canonical format and derivation
+- Access to canonical bars
+- Data providers and raw formats
+- Available markets and instruments
+- Storage and access of data
 
 ** Investor will own
 What canonical data is needed, and when it may be used.
 
-*** Knowledge of which markets and instruments are available
-*** Time ranges and intervals available
+- Knowledge of which markets and instruments are available
+- Time ranges and intervals available
+- Knowledge of the canonical format
+
+
 *** The properties of each dataset
 What is available differs by provider, and in ways that change research
 results. Investor knows each dataset's properties, which Trader reports with
@@ -35,36 +38,39 @@ the data:
 - *Availability:* when each bar becomes available, so a backtest never sees a
   bar before it closed.
 - *Identity:* a fingerprint of the exact bars, recorded with every experiment.
-*** Knowledge of the canonical format
 *** Research rules on using the data
 Having data does not make it open for research: reserved holdouts (the 2023+
 period for the AUD/USD studies) stay Investor's to enforce.
 
 ** Investor will not
-*** Know any raw format or derivation
-*** Know how a provider's data is acquired
+- Know any raw format or derivation
+- Know how a provider's data is acquired
 
 * Data Plan
 
 We want, as much as possible:
 
 ** Markets
-*** Currencies: all pairs a provider supports
-*** Equities: US stocks and ETFs, from an explicit universe (below)
-*** Futures (TBD)
-*** Crypto (TBD)
+- Currencies: all pairs a provider supports
+- Equities: US stocks and ETFs, from an explicit universe (below)
+- Futures (TBD)
+- Crypto (TBD)
 
 ** Universe
 Never "everything". All US stocks and ETFs is 8,000 to 10,000 symbols, and a
 minute history for all of them is billions of bars, so the universe is defined
-explicitly, in tiers. For example:
-- *Tier 1:* the major ETFs and a core list of stocks, such as the S&P 500, at
-  every interval.
-- *Tier 2:* a broader list, daily only.
-A universe must include symbols that were later delisted, and for an index its
-historical membership, or backtests over it carry survivorship bias.
+explicitly, in tiers. The first tier:
+- *Currencies:* the 26 pairs Trader already holds raw data for: AUDCAD, AUDCHF,
+  AUDJPY, AUDNZD, AUDUSD, CADCHF, CADJPY, CHFJPY, EURAUD, EURCAD, EURCHF,
+  EURGBP, EURJPY, EURNZD, EURUSD, GBPAUD, GBPCAD, GBPCHF, GBPJPY, GBPNZD,
+  GBPUSD, NZDJPY, NZDUSD, USDCAD, USDCHF and USDJPY.
+- *Equities:* the S&P 500.
+Later tiers, such as a broader list at daily only, are added the same way.
 
-*Open:* the lists for each tier.
+An index universe means its historical membership, including the symbols that
+were later removed or delisted, not today's list; a backtest over today's
+members carries survivorship bias. *Open:* where the S&P 500's historical
+membership comes from.
 
 ** Time range
 From as early as each source allows to the last closed daily bar. The start
@@ -74,14 +80,18 @@ decades earlier.
 
 ** Intervals
 Interval tokens are lower case, as Trader writes them:
-- =m1=, =m5=: one and five minutes. *Open:* whether both are needed.
 - =h1=, =h4=: one and four hours.
 - =d1=: one day.
-- Monthly, derived from =d1=. *Open:* its token.
+- Monthly, derived from =d1=. *Open:* its token. =M1= is ruled out: Trader's
+  earlier code and OANDA both use =M1= for one minute, so it would differ from
+  =m1= only by case (and Dropbox, among others, ignores case in file names).
+  =mn1= (MetaTrader's =MN1=, in lower case) is proposed.
+- =m1=, =m5=: one and five minutes, deferred.
 
-How =h4= bars line up is part of the dataset. *Open:* for forex, from the 17:00
-New York rollover or from midnight UTC. *Open:* for equities, four-hour bars over
-a 6.5-hour session do not divide evenly, so =h4= may not apply.
+=h4= bars align with the trading day: each day's six bars start at its daily
+boundary, so they nest within =d1= bars (for forex, the 17:00 New York
+rollover). *Open:* for equities, four-hour bars over a 6.5-hour session do not
+divide evenly, so =h4= may not apply.
 
 ** All data available
 Some data will not have bid and ask, or volume. Each dataset's properties say
