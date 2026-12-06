@@ -1,48 +1,200 @@
-#+Market Data Requirements
+#+TITLE: Market Data Requirements
+
+What market data Investor needs from Trader, and who owns what. This is a
+requirements document: the mechanics belong to Trader's issues and ADRs, which
+follow from it. Open questions are marked *Open*.
 
 * Overview
 
 ** Trader will own
-Access, storage, maintanance and validation of data.
+Access, storage, maintenance and validation of data.
 
-*** Data acquision
-*** Canonical format and derivation
-*** Access to canonical bars
-*** Data providers and raw formats
-*** Available Markets and Instruments
-*** Storage and Access of data
+- Data acquisition
+- Canonical format and derivation
+- Access to canonical bars
+- Data providers and raw formats
+- Available markets and instruments
+- Storage and access of data
+- Keeping maintained series current (see [[*Keeping data current][Keeping data current]])
 
 ** Investor will own
-What canonical data is needed.
+What canonical data is needed, and when it may be used.
 
-*** Knowledge of Markets and Instruments availability
-*** Time Ranges and Intervals available
-*** Investor will have knowlege of providers and nuances
-*** Know canonical format
+- Knowledge of which markets and instruments are available
+- Time ranges and intervals available
+- Knowledge of the canonical format
+- Freshness requirements: which series must be current before a research run
+  may proceed
+
+*** The properties of each dataset
+What is available differs by provider, and in ways that change research
+results. Investor knows each dataset's properties, which Trader reports with
+the data:
+- *Source:* the provider, and for Alpaca the feed (IEX or SIP).
+- *Price basis:* bid, ask and mid (forex) or a single trade price (equities).
+- *Adjustment:* for equities, split-adjusted, dividend-adjusted, both or
+  unadjusted.
+- *Volume:* what it counts: ticks (forex), shares traded (equities), or none.
+- *Calendar and sessions:* the market's hours, and for equities whether bars
+  cover regular hours only or extended hours too.
+- *Availability:* when each bar becomes available, so a backtest never sees a
+  bar before it closed.
+- *Identity:* a fingerprint of the exact bars, recorded with every experiment.
+
+*** Research rules on using the data
+Having data does not make it open for research: reserved holdouts (the 2023+
+period for the AUD/USD studies) stay Investor's to enforce.
 
 ** Investor will not
-*** Know any raw formats or derivation
-*** Knowlege of provider acquistion mechanics
+- Know any raw format or derivation
+- Know how a provider's data is acquired
 
 * Data Plan
 
-We want (as much as possible)
+We want, as much as possible:
 
-** Currencies [all supported pairs]
-** Equities [all US stocks and ETFs]
-** Futures (TBD)
-** Currencies (TBD)
+** Markets
+- Currencies: all pairs a provider supports
+- Equities: US stocks and ETFs, from an explicit universe (below)
+- Futures (TBD)
+- Crypto (TBD)
 
-** Time Range (early as possible) to last closing daily bar
-** Time intervals: h1, h4, d1, monthly (m1, m5 TBD)
-** All data available (some will not have bid/ask or volume, etc)
+** Universe
+Never "everything". All US stocks and ETFs is 8,000 to 10,000 symbols, and a
+minute history for all of them is billions of bars, so the universe grows in
+the phases below, each one explicit.
 
-* Acquision Plan
-- Investor queries trader to find out what data is available
-- Trader provides availability manifest and quality / validity
-- Investor requests hunks of data (market, instruments, time range and
-  interval)
-- Trader acknowledges request and performs aquisition and derivation
-- Trader validates and updates local records.
-- Investor queries trader for updated inventory
-        
+The currencies are the 26 pairs Trader already holds raw data for: AUDCAD,
+AUDCHF, AUDJPY, AUDNZD, AUDUSD, CADCHF, CADJPY, CHFJPY, EURAUD, EURCAD, EURCHF,
+EURGBP, EURJPY, EURNZD, EURUSD, GBPAUD, GBPCAD, GBPCHF, GBPJPY, GBPNZD, GBPUSD,
+NZDJPY, NZDUSD, USDCAD, USDCHF and USDJPY.
+
+The first equities are SPY and QQQ. A fixed watchlist is not a historical
+universe: research on it says so, and makes no claim about an index.
+
+** Rollout
+1. *Phase 1:* inventory and maintain the existing OANDA =h1= and =d1= series
+   for the 26 pairs, and expose the Stooq =d1= data already loaded (SPY and
+   QQQ) for research. It starts with one existing OANDA series (see
+   [[*Keeping data current][Keeping data current]]).
+2. *Phase 2:* add =h4= for the core currency pairs, and Alpaca SIP =d1= and
+   =h1= for a small, configured watchlist of liquid ETFs and stocks, starting
+   with SPY and QQQ.
+3. *Phase 3:* add =m1= for instruments with an intraday use case, derive =m5=
+   where needed, and expand the universe in batches.
+
+*Historical-universe research*, such as S&P 500 constituent studies, is a later
+phase. Before a study may call itself historical S&P 500 research, Trader must
+hold point-in-time membership with effective dates, and price coverage for the
+names that were removed or delisted; otherwise it carries survivorship bias.
+*Open:* the membership vendor, until that phase.
+
+** Time range
+From as early as each source allows, through the latest completed bar the
+provider makes available for that interval. Freshness is per series: an =h1=
+series can be stale while the =d1= series for the same instrument is current.
+
+The provider starts below are discovery estimates, not coverage: Alpaca's
+intraday history starts in 2016, Dukascopy's ticks in 2003, OANDA's candles in
+2005, and Stooq's daily history decades earlier. Only the inventory's verified
+coverage counts.
+
+** Intervals
+Interval tokens are lower case, as Trader writes them:
+- =h1=, =h4=: one and four hours.
+- =d1=: one day.
+- =mn1=: one calendar month, derived from =d1=.
+- =m1=, =m5=: one and five minutes, deferred to phase 3. When a strategy needs
+  minute data, Trader acquires =m1= for its instruments and derives =m5= where
+  useful.
+
+=mn1= bars are derived from =d1= on the dataset's trading calendar and labelled
+by calendar month. A month's bar becomes available only once the =d1= bar of its
+final expected session is available. (=M1= was ruled out as the monthly token:
+OANDA uses it for one minute, and it would differ from =m1= only by case.)
+
+Forex =h4= bars align with the trading day, which starts at the 17:00 New York
+rollover: a full trading day has six =h4= slots, and the source's calendar
+governs closures and shortened sessions. Equity =h4= is deferred: equities
+ship =d1= and =h1= first. Before an equity =h4= series is published, its
+opening anchor, the shorter closing bar of a 6.5-hour session, and early
+closes must be defined.
+
+** All data available
+Some data will not have bid and ask, or volume. Each dataset's properties say
+what it has, and Investor's tools handle what is missing: trade-price bars have
+no spread, for example.
+
+** Corporate actions
+For equities: splits, dividends, symbol changes and delistings, as Trader
+records them. The adjustment a dataset uses is one of its properties.
+
+* Availability and quality
+
+Trader publishes an inventory. For each dataset (source, feed, instrument and
+interval) it distinguishes:
+- *supported:* the provider can supply the series;
+- *covered:* Trader holds it and has validated it, with the verified start,
+  the time it is complete through, and its gaps.
+
+Quality is reported as =trader data status= reports it today: loaded, bad,
+missing or stale months, and gaps classified as market closures, known holes
+or unexplained.
+
+* Reproducibility
+
+Every archived experiment records the fingerprint of the bars it used, so:
+- canonical data, once published, is never changed silently;
+- a rebuild, or a provider's re-adjustment of history (Stooq rewrites its daily
+  history on every ex-dividend date), produces a new, identifiable snapshot;
+- a snapshot that an archived experiment cites stays retrievable.
+
+Working data stays on local disk; completed snapshots are copied to Dropbox as
+a backup.
+
+* Request Plan
+
+- Investor queries Trader for its inventory.
+- Trader answers with the inventory: supported and covered series, dataset
+  properties and quality.
+- Investor requests data. A request names each dataset explicitly: source,
+  and feed where several could satisfy the same market, instrument, range and
+  interval.
+- Trader answers each series in the request with one of:
+  - *available:* the data exists and is current;
+  - *will acquire:* Trader will acquire and derive it, with a request id to
+    follow;
+  - *unsupported:* no configured source can supply it;
+  - *unavailable:* the source supports it but cannot supply it now.
+  Whether data exists or must be acquired and derived is Trader's to know.
+- Trader acquires, derives and validates the data, and updates its inventory.
+- When a request finishes, Trader reports a terminal result per series: its
+  validated coverage, validation findings, and the snapshot id once published.
+  When an acquisition or refresh fails, it reports the last usable snapshot, so
+  Investor can decide whether to retry or defer its run.
+
+Requesting data is new in Investor's use of Trader's API, which today reads data
+and runs backtests and studies. AGENTS.md's Investor and Trader section is
+updated when it is implemented.
+
+** Keeping data current
+Trader owns regular updates:
+- The maintained-series list lives in Trader's configuration.
+- A deterministic, incremental refresh command runs under a Linux systemd
+  timer, with no LLM involved. It refreshes from each series' published
+  watermark, catches up after downtime, deduplicates overlapping requests, and
+  reports a series as stale when retries fail.
+- A failed refresh leaves the last usable snapshot published.
+- A series is enrolled once its initial backfill passes validation. Daily
+  series refresh after the day's bar is available; intraday series refresh on
+  the cadence Investor needs.
+
+Investor declares its freshness requirements, reads coverage and status, and
+decides whether a research run can proceed. Its agent can investigate
+exceptions and propose series to add.
+
+The first milestone is one existing OANDA series that Investor can discover and
+that stays current across scheduled runs, proving catch-up after downtime and
+that a failed refresh leaves the last usable snapshot available. Only then is
+the rest of the existing =h1= and =d1= catalog enrolled. This refresh workflow
+can ship before Investor can request acquisition over the REST API.
